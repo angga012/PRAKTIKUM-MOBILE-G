@@ -22,11 +22,7 @@ export default function HomeScreen() {
   const { width } = useWindowDimensions();
   const isWeb = Platform.OS === "web";
   const mobileCardWidth = Math.max(140, (width - 32 - 12) / 2);
-  const itemWidth = !isWeb
-    ? mobileCardWidth
-    : width < 1050
-      ? "31.5%"
-      : "23.5%";
+  const itemWidth = !isWeb ? mobileCardWidth : width < 1050 ? "31.5%" : "23.5%";
 
   const [jumlahAlat, setJumlahAlat] = useState(0);
   const [alatApi, setAlatApi] = useState<ApiTool[]>([]);

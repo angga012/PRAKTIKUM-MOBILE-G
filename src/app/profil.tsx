@@ -1,16 +1,17 @@
 import {
   ActivityIndicator,
+  Button,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  Button,
 } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import * as Device from "expo-device";
 import { router } from "expo-router";
 
 const isWeb = Platform.OS === "web";
@@ -65,7 +66,7 @@ export default function ProfilScreen() {
                 <Ionicons name="person" size={42} color="#2563EB" />
               </View>
 
-              <Text style={styles.name}>Anggara Aribawa</Text>
+              <Text style={styles.name}>Taufikurahman</Text>
 
               <Text style={styles.nim}>202410370110346</Text>
             </View>
@@ -76,21 +77,19 @@ export default function ProfilScreen() {
               <View style={styles.infoItem}>
                 <Text style={styles.label}>Nama</Text>
 
-                <Text style={styles.value}>Anggara Aribawa</Text>
+                <Text style={styles.value}>Taufikurahman</Text>
               </View>
 
               <View style={styles.infoItem}>
                 <Text style={styles.label}>NIM</Text>
 
-                <Text style={styles.value}>202410370110346</Text>
+                <Text style={styles.value}>202410370110103</Text>
               </View>
 
               <View style={styles.infoItem}>
                 <Text style={styles.label}>Email Akun</Text>
 
-                <Text style={styles.value}>
-                  {session?.user.email ?? "-"}
-                </Text>
+                <Text style={styles.value}>{session?.user.email ?? "-"}</Text>
               </View>
 
               <View style={styles.infoItem}>
@@ -104,6 +103,31 @@ export default function ProfilScreen() {
 
                 <Text style={styles.value}>
                   Universitas Muhammadiyah Malang
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.infoCard, { marginTop: 16 }]}>
+              <Text style={styles.cardTitle}>Informasi Perangkat</Text>
+
+              <View style={styles.infoItem}>
+                <Text style={styles.label}>Produsen</Text>
+                <Text style={styles.value}>
+                  {Device.manufacturer ?? "Tidak diketahui"}
+                </Text>
+              </View>
+
+              <View style={styles.infoItem}>
+                <Text style={styles.label}>Model</Text>
+                <Text style={styles.value}>
+                  {Device.modelName ?? "Tidak diketahui"}
+                </Text>
+              </View>
+
+              <View style={styles.infoItem}>
+                <Text style={styles.label}>Sistem Operasi</Text>
+                <Text style={styles.value}>
+                  {`${Platform.OS} ${Device.osVersion ?? ""}`.trim()}
                 </Text>
               </View>
             </View>
