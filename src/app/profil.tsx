@@ -13,6 +13,7 @@ import { useAuth } from "@/contexts/AuthContexts";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Battery from "expo-battery";
 import * as Device from "expo-device";
+import * as Location from "expo-location";
 import { router } from "expo-router";
 
 const isWeb = Platform.OS === "web";
@@ -24,6 +25,11 @@ export default function ProfilScreen() {
   const [batteryState, setBatteryState] = useState(
     Battery.BatteryState.UNKNOWN,
   );
+  const [location, setLocation] = useState<Location.LocationObject | null>(
+    null,
+  );
+  const [isLoadingLocation, setIsLoadingLocation] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
   const batteryLevelLabel =
     batteryLevel < 0 ? "Tidak tersedia" : `${Math.round(batteryLevel * 100)}%`;
   const batteryStateLabel =
@@ -77,6 +83,35 @@ export default function ProfilScreen() {
   const handleBeranda = () => {
     router.replace("/");
   };
+
+  async function handleGetLocation() {
+    if (isLoadingLocation) return;
+
+    setIsLoadingLocation(true);
+    setLocation(null);
+    setLocationError(null);
+
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== "granted") {
+        setLocationError("Izin lokasi tidak diberikan.");
+        return;
+      }
+
+      const currentLocation = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      setLocation(currentLocation);
+    } catch (error: unknown) {
+      setLocationError(
+        error instanceof Error
+          ? `Lokasi tidak dapat diambil: ${error.message}`
+          : "Terjadi kesalahan saat mengambil lokasi.",
+      );
+    } finally {
+      setIsLoadingLocation(false);
+    }
+  }
 
   async function handleSignOut() {
     if (isSigningOut) return;
@@ -176,6 +211,63 @@ export default function ProfilScreen() {
                   {`${Platform.OS} ${Device.osVersion ?? ""}`.trim()}
                 </Text>
               </View>
+            </View>
+
+            <View style={[styles.infoCard, { marginTop: 16 }]}>
+              <Text style={styles.cardTitle}>Lokasi Saat Ini</Text>
+              <Text style={styles.locationDescription}>
+                Lokasi hanya diambil saat Anda menekan tombol.
+              </Text>
+
+              {location && (
+                <>
+                  <View style={styles.infoItem}>
+                    <Text style={styles.label}>Latitude</Text>
+                    <Text style={styles.value}>
+                      {location.coords.latitude.toFixed(6)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.infoItem}>
+                    <Text style={styles.label}>Longitude</Text>
+                    <Text style={styles.value}>
+                      {location.coords.longitude.toFixed(6)}
+                    </Text>
+                  </View>
+                </>
+              )}
+
+              {locationError && (
+                <Text accessibilityRole="alert" style={styles.errorText}>
+                  {locationError}
+                </Text>
+              )}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Ambil lokasi saat ini"
+                disabled={isLoadingLocation}
+                onPress={() => void handleGetLocation()}
+                style={({ pressed }) => [
+                  styles.locationButton,
+                  (pressed || isLoadingLocation) && styles.locationButtonMuted,
+                ]}
+              >
+                {isLoadingLocation ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <>
+                    <Ionicons
+                      name="location-outline"
+                      size={19}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.locationButtonText}>
+                      {location ? "Perbarui Lokasi" : "Ambil Lokasi"}
+                    </Text>
+                  </>
+                )}
+              </Pressable>
             </View>
 
             <View style={[styles.infoCard, { marginTop: 16 }]}>
@@ -364,6 +456,13 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
 
+  locationDescription: {
+    color: "#64748B",
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 4,
+  },
+
   infoItem: {
     borderBottomWidth: 1,
     borderBottomColor: "#E2E8F0",
@@ -386,6 +485,27 @@ const styles = StyleSheet.create({
     marginTop: 14,
     color: "#B91C1C",
     fontSize: 13,
+  },
+
+  locationButton: {
+    minHeight: 44,
+    marginTop: 14,
+    borderRadius: 10,
+    backgroundColor: "#2563EB",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+
+  locationButtonMuted: {
+    opacity: 0.7,
+  },
+
+  locationButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
   },
 
   signOutButton: {
