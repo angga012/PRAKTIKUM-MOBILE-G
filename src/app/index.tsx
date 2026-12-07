@@ -88,7 +88,7 @@ export default function HomeScreen() {
         >
           <View style={styles.topHeader}>
             <View>
-              <Text style={styles.greeting}>Halo, Anggara 👋</Text>
+              <Text style={styles.greeting}>Halo, Taufik 👋</Text>
 
               <Text style={styles.welcome}>Mau sewa alat apa hari ini?</Text>
             </View>

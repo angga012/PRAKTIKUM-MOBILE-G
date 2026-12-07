@@ -1,6 +1,6 @@
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Button,
   Platform,
   Pressable,
   ScrollView,
@@ -11,6 +11,7 @@ import {
 
 import { useAuth } from "@/contexts/AuthContexts";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import * as Battery from "expo-battery";
 import * as Device from "expo-device";
 import { router } from "expo-router";
 
@@ -19,6 +20,51 @@ const isWeb = Platform.OS === "web";
 export default function ProfilScreen() {
   const { action, error: authError, session, signOut } = useAuth();
   const isSigningOut = action === "signOut";
+  const [batteryLevel, setBatteryLevel] = useState(-1);
+  const [batteryState, setBatteryState] = useState(
+    Battery.BatteryState.UNKNOWN,
+  );
+  const batteryLevelLabel =
+    batteryLevel < 0 ? "Tidak tersedia" : `${Math.round(batteryLevel * 100)}%`;
+  const batteryStateLabel =
+    batteryState === Battery.BatteryState.CHARGING
+      ? "Sedang mengisi daya"
+      : batteryState === Battery.BatteryState.FULL
+        ? "Penuh"
+        : batteryState === Battery.BatteryState.UNPLUGGED
+          ? "Tidak terhubung ke daya"
+          : batteryState === Battery.BatteryState.NOT_CHARGING
+            ? "Tidak sedang mengisi daya"
+            : "Tidak diketahui";
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadBatteryInfo() {
+      try {
+        const [level, state] = await Promise.all([
+          Battery.getBatteryLevelAsync(),
+          Battery.getBatteryStateAsync(),
+        ]);
+
+        if (isMounted) {
+          setBatteryLevel(level);
+          setBatteryState(state);
+        }
+      } catch {
+        if (isMounted) {
+          setBatteryLevel(-1);
+          setBatteryState(Battery.BatteryState.UNKNOWN);
+        }
+      }
+    }
+
+    void loadBatteryInfo();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -132,6 +178,20 @@ export default function ProfilScreen() {
               </View>
             </View>
 
+            <View style={[styles.infoCard, { marginTop: 16 }]}>
+              <Text style={styles.cardTitle}>Status Baterai</Text>
+
+              <View style={styles.infoItem}>
+                <Text style={styles.label}>Level Baterai</Text>
+                <Text style={styles.value}>{batteryLevelLabel}</Text>
+              </View>
+
+              <View style={styles.infoItem}>
+                <Text style={styles.label}>Status Pengisian</Text>
+                <Text style={styles.value}>{batteryStateLabel}</Text>
+              </View>
+            </View>
+
             {authError && (
               <Text accessibilityRole="alert" style={styles.errorText}>
                 {authError}
@@ -157,7 +217,6 @@ export default function ProfilScreen() {
                 </>
               )}
             </Pressable>
-            <Button title="KE NOTES" onPress={() => router.push("../notes")} />
           </View>
         </ScrollView>
 
