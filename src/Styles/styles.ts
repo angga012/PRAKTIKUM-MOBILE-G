@@ -24,7 +24,7 @@ export const styles = StyleSheet.create({
     alignSelf: "center",
     paddingTop: isWeb ? 36 : 24,
     paddingHorizontal: isWeb ? 32 : 16,
-    paddingBottom: 112,
+    paddingBottom: 124,
   },
 
   topHeader: {
@@ -109,9 +109,9 @@ export const styles = StyleSheet.create({
   summaryCard: {
     flex: 1,
     minWidth: 0,
-    backgroundColor: "#F8FAFC",
+    backgroundColor: "#FFFFFF",
     borderRadius: 16,
-    padding: isWeb ? 18 : 10,
+    padding: isWeb ? 18 : 12,
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
@@ -119,15 +119,15 @@ export const styles = StyleSheet.create({
   },
 
   summaryIcon: {
-    width: isWeb ? 42 : 34,
-    height: isWeb ? 42 : 34,
+    width: isWeb ? 42 : 36,
+    height: isWeb ? 42 : 36,
     borderRadius: 12,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#EFF6FF",
     justifyContent: "center",
     alignItems: "center",
-    marginRight: isWeb ? 10 : 8,
+    marginRight: isWeb ? 12 : 10,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: "#DBEAFE",
   },
 
   summaryNumber: {
@@ -137,7 +137,7 @@ export const styles = StyleSheet.create({
   },
 
   summaryLabel: {
-    fontSize: 10,
+    fontSize: 11,
     color: "#64748B",
     marginTop: 2,
   },
@@ -172,12 +172,14 @@ export const styles = StyleSheet.create({
   alatGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "flex-start",
-    gap: isWeb ? 18 : 0,
+    justifyContent: "space-between",
+    rowGap: 16,
+    columnGap: isWeb ? 18 : 12,
   },
 
   alatItem: {
-    width: isWeb ? "23%" : "48%",
+    width: isWeb ? "23.5%" : "48%",
+    marginBottom: 4,
   },
 
   bottomNav: {

@@ -1,4 +1,4 @@
-import { Link } from "expo-router";
+import { Link, router } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -54,15 +54,20 @@ export default function AuthForm({ mode }: AuthFormProps) {
 
     setIsSubmitting(true);
     try {
-      const result = isSignUp
+      const errorMessage = isSignUp
         ? await signUp(normalizedEmail, password)
         : await signIn(normalizedEmail, password);
 
-      if (!result && isSignUp) {
-        setSuccess(
-          "Pendaftaran berhasil. Jika diminta, periksa email untuk konfirmasi akun.",
-        );
+      if (errorMessage) {
+        return;
       }
+
+      if (isSignUp) {
+        setSuccess("Pendaftaran berhasil. Silakan masuk menggunakan akun Anda.");
+        router.replace("/sign-in");
+      }
+      // Jika mode signIn berhasil, session di AuthContext akan terupdate
+      // dan RootNavigator di _layout.tsx akan otomatis membuka rute beranda.
     } finally {
       setIsSubmitting(false);
     }

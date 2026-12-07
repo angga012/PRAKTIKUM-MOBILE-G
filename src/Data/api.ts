@@ -1,7 +1,7 @@
 import type {
-    ApiTool,
-    WikipediaToolPage,
-    WikipediaToolResponse,
+  ApiTool,
+  WikipediaToolPage,
+  WikipediaToolResponse,
 } from "../Types/api";
 
 const API_URL =
@@ -41,7 +41,13 @@ function isWikipediaToolResponse(
 }
 
 export async function fetchApiTools(): Promise<ApiTool[]> {
-  const response = await fetch(API_URL);
+  const response = await fetch(API_URL, {
+    headers: {
+      // Wikimedia API mewajibkan User-Agent yang jelas (NamaApp/Versi kontak)
+      "User-Agent": "BangunSewaMobile/1.0 (student-project@umm.ac.id)",
+      Accept: "application/json",
+    },
+  });
 
   if (!response.ok) {
     throw new Error(`Permintaan API gagal (HTTP ${response.status}).`);
@@ -67,7 +73,7 @@ export async function fetchApiTools(): Promise<ApiTool[]> {
 
   return pages.map((page) => ({
     id: page.pageid,
-    title: TOOL_TITLES_IN_INDONESIAN[page.title],
+    title: TOOL_TITLES_IN_INDONESIAN[page.title] ?? page.title,
     description: page.extract.trim(),
     thumbnail: page.thumbnail.source,
   }));

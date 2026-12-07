@@ -3,7 +3,6 @@ import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
@@ -13,7 +12,6 @@ import {
   useWindowDimensions,
 } from "react-native";
 
-import { useAuth } from "@/contexts/AuthContexts";
 import AlatCard from "../components/AlatCard";
 import { daftarAlat } from "../Data/alat";
 import { getApiTools } from "../Data/api";
@@ -21,17 +19,15 @@ import { styles } from "../Styles/styles";
 import type { ApiTool } from "../Types/api";
 
 export default function HomeScreen() {
-  const { action, error: authError, signOut } = useAuth();
   const { width } = useWindowDimensions();
-  const itemWidth =
-    width < 700
-      ? (width -
-          (Platform.OS === "web" ? 64 : 32) -
-          (Platform.OS === "web" ? 18 : 0)) /
-        2
-      : width < 1050
-        ? "30%"
-        : "23%";
+  const isWeb = Platform.OS === "web";
+  const mobileCardWidth = Math.max(140, (width - 32 - 12) / 2);
+  const itemWidth = !isWeb
+    ? mobileCardWidth
+    : width < 1050
+      ? "31.5%"
+      : "23.5%";
+
   const [jumlahAlat, setJumlahAlat] = useState(0);
   const [alatApi, setAlatApi] = useState<ApiTool[]>([]);
   const [memuatApi, setMemuatApi] = useState(true);
@@ -87,10 +83,6 @@ export default function HomeScreen() {
     router.push("/profil");
   };
 
-  async function handleSignOut() {
-    await signOut();
-  }
-
   return (
     <View style={styles.outerContainer}>
       <View style={styles.container}>
@@ -104,26 +96,7 @@ export default function HomeScreen() {
 
               <Text style={styles.welcome}>Mau sewa alat apa hari ini?</Text>
             </View>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Keluar dari akun"
-              disabled={action !== null}
-              onPress={() => void handleSignOut()}
-              style={styles.headerIcon}
-            >
-              {action === "signOut" ? (
-                <ActivityIndicator color="#2563EB" />
-              ) : (
-                <Ionicons name="log-out-outline" size={25} color="#2563EB" />
-              )}
-            </Pressable>
           </View>
-          {authError && (
-            <Text accessibilityRole="alert" style={apiStyles.error}>
-              {authError}
-            </Text>
-          )}
 
           <View style={styles.banner}>
             <View style={styles.bannerText}>
@@ -194,7 +167,7 @@ export default function HomeScreen() {
 
           <View style={apiStyles.section}>
             <View style={styles.sectionHeader}>
-              <View>
+              <View style={apiStyles.headerTextWrap}>
                 <Text style={styles.sectionTitle}>Alat Bangunan dari API</Text>
                 <Text style={styles.sectionSubtitle}>
                   Informasi alat dari Wikipedia
@@ -286,10 +259,14 @@ export default function HomeScreen() {
 
 const apiStyles = StyleSheet.create({
   section: {
-    marginTop: 32,
+    marginTop: 28,
+    marginBottom: 16,
+  },
+  headerTextWrap: {
+    flex: 1,
   },
   statusCard: {
-    marginTop: 5,
+    marginTop: 8,
     padding: 18,
     borderRadius: 16,
     borderWidth: 1,
@@ -325,7 +302,7 @@ const apiStyles = StyleSheet.create({
   productCard: {
     flex: 1,
     overflow: "hidden",
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: "#E2E8F0",
     backgroundColor: "#FFFFFF",
@@ -333,24 +310,26 @@ const apiStyles = StyleSheet.create({
   },
   productImage: {
     width: "100%",
-    height: 148,
+    height: 136,
     backgroundColor: "#F1F5F9",
   },
   productInfo: {
-    padding: 13,
+    flex: 1,
+    padding: 12,
+    justifyContent: "flex-start",
   },
   productTitle: {
     color: "#172033",
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 19,
     fontWeight: "700",
-    minHeight: 40,
+    minHeight: 38,
   },
   categoryBadge: {
     alignSelf: "flex-start",
     marginTop: 8,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 20,
     backgroundColor: "#EFF6FF",
   },

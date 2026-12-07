@@ -91,6 +91,39 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
   }
 
+  async function handleSignUp(
+    email: string,
+    password: string,
+  ): Promise<string | null> {
+    setAction("signUp");
+    setError(null);
+
+    try {
+      const { data, error: requestError } = await supabase.auth.signUp({
+        email,
+        password,
+      });
+
+      if (requestError) {
+        setError(requestError.message);
+        return requestError.message;
+      }
+
+      // Pastikan sesi tidak langsung aktif setelah daftar agar user masuk lewat halaman Sign In
+      if (data.session) {
+        await supabase.auth.signOut();
+      }
+
+      return null;
+    } catch (requestError: unknown) {
+      const message = getErrorMessage(requestError);
+      setError(message);
+      return message;
+    } finally {
+      setAction(null);
+    }
+  }
+
   const value: AuthContextValue = {
     session,
     isLoading,
@@ -101,8 +134,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       runAuthAction("signIn", () =>
         supabase.auth.signInWithPassword({ email, password }),
       ),
-    signUp: (email, password) =>
-      runAuthAction("signUp", () => supabase.auth.signUp({ email, password })),
+    signUp: handleSignUp,
     signOut: () => runAuthAction("signOut", () => supabase.auth.signOut()),
   };
 
