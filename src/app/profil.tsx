@@ -14,6 +14,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Battery from "expo-battery";
 import * as Device from "expo-device";
 import * as Location from "expo-location";
+
 import { router } from "expo-router";
 
 const isWeb = Platform.OS === "web";
