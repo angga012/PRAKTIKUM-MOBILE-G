@@ -148,7 +148,7 @@ export default function ProfilScreen() {
                 <Ionicons name="person" size={42} color="#2563EB" />
               </View>
 
-              <Text style={styles.name}>Taufikurahman</Text>
+              <Text style={styles.name}>Anggara Aribawa Paramesti</Text>
 
               <Text style={styles.nim}>202410370110346</Text>
             </View>

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "142151064763",
+    "project_id": "sewa-alat-praktikum",
+    "storage_bucket": "sewa-alat-praktikum.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:142151064763:android:f5d489d2e19fb33e675d9e",
+        "android_client_info": {
+          "package_name": "com.angga.aplikasipenyewaanalat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyByUS7pv4OP8GfI9GHntI7jvV7VmkciAv0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
