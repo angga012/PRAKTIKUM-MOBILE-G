@@ -30,6 +30,21 @@ const NotificationContext = createContext<NotificationContextValue | null>(
   null,
 );
 
+function extractResponseData(
+  response: Notifications.NotificationResponse,
+): Record<string, unknown> {
+  const rawData = response.notification.request.content.data;
+  return rawData && typeof rawData === "object"
+    ? (rawData as Record<string, unknown>)
+    : {};
+}
+
+function clearLastResponseSafely(): void {
+  if (typeof Notifications.clearLastNotificationResponse === "function") {
+    Notifications.clearLastNotificationResponse();
+  }
+}
+
 function NativeNotificationObserver({
   isAuthenticated,
   isLoading,
@@ -42,7 +57,42 @@ function NativeNotificationObserver({
   onResponseData: (data: Record<string, unknown>) => void;
 }) {
   const pendingDataRef = useRef<Record<string, unknown> | null>(null);
+  const handledResponseIdRef = useRef<string | null>(null);
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  const isLoadingRef = useRef(isLoading);
   const lastNotificationResponse = Notifications.useLastNotificationResponse();
+
+  useEffect(() => {
+    isAuthenticatedRef.current = isAuthenticated;
+    isLoadingRef.current = isLoading;
+  }, [isAuthenticated, isLoading]);
+
+  const handleNotificationResponse = useCallback(
+    (response: Notifications.NotificationResponse) => {
+      if (
+        response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER
+      ) {
+        return;
+      }
+
+      const responseId = response.notification.request.identifier;
+      if (handledResponseIdRef.current === responseId) {
+        return;
+      }
+      handledResponseIdRef.current = responseId;
+
+      const data = extractResponseData(response);
+      onResponseData(data);
+
+      if (!isLoadingRef.current && isAuthenticatedRef.current) {
+        resolveNotificationRoute(data);
+        clearLastResponseSafely();
+      } else {
+        pendingDataRef.current = data;
+      }
+    },
+    [onResponseData],
+  );
 
   useEffect(() => {
     const notificationListener = Notifications.addNotificationReceivedListener(
@@ -52,53 +102,27 @@ function NativeNotificationObserver({
     );
 
     const responseListener =
-      Notifications.addNotificationResponseReceivedListener((response) => {
-        const rawData = response.notification.request.content.data;
-        const data =
-          rawData && typeof rawData === "object"
-            ? (rawData as Record<string, unknown>)
-            : {};
-
-        onResponseData(data);
-
-        if (!isLoading && isAuthenticated) {
-          resolveNotificationRoute(data);
-        } else {
-          pendingDataRef.current = data;
-        }
-      });
+      Notifications.addNotificationResponseReceivedListener(
+        handleNotificationResponse,
+      );
 
     return () => {
       notificationListener.remove();
       responseListener.remove();
     };
-  }, [isAuthenticated, isLoading, onNotificationReceived, onResponseData]);
+  }, [handleNotificationResponse, onNotificationReceived]);
 
   useEffect(() => {
     if (!lastNotificationResponse) return;
-
-    const rawData = lastNotificationResponse.notification.request.content.data;
-    const data =
-      rawData && typeof rawData === "object"
-        ? (rawData as Record<string, unknown>)
-        : {};
-
-    onResponseData(data);
-
-    if (!isLoading && isAuthenticated) {
-      resolveNotificationRoute(data);
-      void Notifications.clearLastNotificationResponseAsync();
-    } else {
-      pendingDataRef.current = data;
-    }
-  }, [isAuthenticated, isLoading, lastNotificationResponse, onResponseData]);
+    handleNotificationResponse(lastNotificationResponse);
+  }, [handleNotificationResponse, lastNotificationResponse]);
 
   useEffect(() => {
     if (!isLoading && isAuthenticated && pendingDataRef.current) {
       const pending = pendingDataRef.current;
       pendingDataRef.current = null;
       resolveNotificationRoute(pending);
-      void Notifications.clearLastNotificationResponseAsync();
+      clearLastResponseSafely();
     }
   }, [isAuthenticated, isLoading]);
 

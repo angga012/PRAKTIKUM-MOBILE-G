@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import type * as Notifications from "expo-notifications";
 import { router } from "expo-router";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -15,6 +16,7 @@ import {
 import { useNotifications } from "@/contexts/NotificationContext";
 import {
   cancelAllScheduledNotifications,
+  getScheduledNotificationsAsync,
   scheduleLocalNotification,
   sendImmediateLocalNotification,
   sendRemotePushTestNotification,
@@ -30,7 +32,7 @@ type RoutePreset = {
 const ROUTE_PRESETS: RoutePreset[] = [
   { label: "Detail Alat #1", data: { route: "/detail", id: "1" } },
   { label: "Profil", data: { route: "/profil" } },
-  { label: "Dokumen", data: { route: "/document" } },
+  { label: "Beranda", data: { route: "/" } },
 ];
 
 export default function NotificationsScreen() {
@@ -52,8 +54,27 @@ export default function NotificationsScreen() {
   const [customBody, setCustomBody] = useState(
     "Ketuk notifikasi ini untuk membuka halaman tujuan.",
   );
+  const [manualPushToken, setManualPushToken] = useState("");
+  const [lastTicketId, setLastTicketId] = useState<string | null>(null);
+  const [scheduledItems, setScheduledItems] = useState<
+    Notifications.NotificationRequest[]
+  >([]);
 
   const selectedPreset = ROUTE_PRESETS[selectedPresetIndex];
+  const effectivePushToken = manualPushToken.trim() || expoPushToken || "";
+
+  const refreshScheduled = useCallback(async () => {
+    try {
+      const items = await getScheduledNotificationsAsync();
+      setScheduledItems(items);
+    } catch {
+      setScheduledItems([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshScheduled();
+  }, [refreshScheduled]);
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -100,6 +121,7 @@ export default function NotificationsScreen() {
         },
         seconds,
       );
+      await refreshScheduled();
       setStatusMessage(
         `Notifikasi dijadwalkan untuk ${seconds} detik ke depan (target: ${selectedPreset.label}).`,
       );
@@ -117,6 +139,7 @@ export default function NotificationsScreen() {
     setErrorMessage(null);
     try {
       await cancelAllScheduledNotifications();
+      await refreshScheduled();
       setStatusMessage("Semua notifikasi terjadwal telah dibatalkan.");
     } catch (error: unknown) {
       setErrorMessage(
@@ -128,22 +151,26 @@ export default function NotificationsScreen() {
   }
 
   async function handleSendRemotePush() {
-    if (!expoPushToken || isSendingRemote) return;
+    if (!effectivePushToken || isSendingRemote) return;
     setStatusMessage(null);
     setErrorMessage(null);
+    setLastTicketId(null);
     setIsSendingRemote(true);
 
     try {
-      await sendRemotePushTestNotification({
-        expoPushToken,
+      const result = await sendRemotePushTestNotification({
+        expoPushToken: effectivePushToken,
         title: customTitle.trim() || "Uji Push Jarak Jauh",
         body:
           customBody.trim() ||
           `Push dari Expo Push API -> buka ${selectedPreset.label}`,
         data: selectedPreset.data,
       });
+      setLastTicketId(result.id);
       setStatusMessage(
-        "Permintaan remote push berhasil dikirim ke Expo Push API.",
+        result.id
+          ? `Remote push diterima Expo Push API (Ticket ID: ${result.id}).`
+          : "Remote push diterima Expo Push API.",
       );
     } catch (error: unknown) {
       setErrorMessage(
@@ -312,6 +339,39 @@ export default function NotificationsScreen() {
                   Batalkan Semua Jadwal
                 </Text>
               </Pressable>
+
+              <View style={styles.scheduledBox}>
+                <View style={styles.scheduledHeader}>
+                  <Text style={styles.scheduledTitle}>
+                    Jadwal Aktif ({scheduledItems.length})
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void refreshScheduled()}
+                    style={styles.refreshLink}
+                  >
+                    <Ionicons name="sync-outline" size={15} color="#2563EB" />
+                    <Text style={styles.refreshLinkText}>Muat Ulang</Text>
+                  </Pressable>
+                </View>
+
+                {scheduledItems.length === 0 ? (
+                  <Text style={styles.emptyScheduledText}>
+                    Tidak ada notifikasi terjadwal saat ini.
+                  </Text>
+                ) : (
+                  scheduledItems.map((item) => (
+                    <View key={item.identifier} style={styles.scheduledItem}>
+                      <Text style={styles.scheduledItemTitle}>
+                        {item.content.title ?? "Tanpa Judul"}
+                      </Text>
+                      <Text style={styles.codeText}>
+                        ID: {item.identifier}
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </View>
             </View>
 
             <View style={styles.card}>
@@ -320,17 +380,37 @@ export default function NotificationsScreen() {
               </Text>
               <Text style={styles.description}>
                 Kirim push notification melalui Expo Push API menggunakan token
-                perangkat di atas, atau salin token untuk diuji di
-                expo.dev/notifications.
+                perangkat otomatis di atas, atau tempel token perangkat lain di
+                bawah ini.
               </Text>
+
+              <Text style={styles.inputLabel}>
+                Token Tujuan (opsional, default token perangkat ini)
+              </Text>
+              <TextInput
+                value={manualPushToken}
+                onChangeText={setManualPushToken}
+                placeholder={
+                  expoPushToken ?? "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]"
+                }
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.input}
+              />
+
+              {lastTicketId && (
+                <Text selectable style={styles.codeText}>
+                  Ticket ID terakhir: {lastTicketId}
+                </Text>
+              )}
 
               <Pressable
                 accessibilityRole="button"
-                disabled={!expoPushToken || isSendingRemote}
+                disabled={!effectivePushToken || isSendingRemote}
                 onPress={() => void handleSendRemotePush()}
                 style={({ pressed }) => [
                   styles.primaryButton,
-                  (!expoPushToken || isSendingRemote || pressed) &&
+                  (!effectivePushToken || isSendingRemote || pressed) &&
                     styles.buttonMuted,
                 ]}
               >
@@ -554,6 +634,50 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: "#172033",
     marginBottom: 6,
+  },
+  scheduledBox: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#E2E8F0",
+  },
+  scheduledHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 6,
+  },
+  scheduledTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#172033",
+  },
+  refreshLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  refreshLinkText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#2563EB",
+  },
+  emptyScheduledText: {
+    fontSize: 12,
+    color: "#64748B",
+  },
+  scheduledItem: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 6,
+  },
+  scheduledItemTitle: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#172033",
   },
   primaryButton: {
     minHeight: 44,

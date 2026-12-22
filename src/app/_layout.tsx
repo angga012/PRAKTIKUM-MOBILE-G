@@ -29,7 +29,6 @@ function RootNavigator() {
         <Stack.Screen name="explore" />
         <Stack.Screen name="profil" options={{ title: "Profil" }} />
         <Stack.Screen name="notifications" options={{ title: "Notifikasi" }} />
-        <Stack.Screen name="document" options={{ title: "Pilih Dokumen" }} />
         <Stack.Screen name="loading" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>

@@ -5,6 +5,7 @@ import { router, type Href } from "expo-router";
 import { Platform } from "react-native";
 
 const EXPO_PUSH_ENDPOINT = "https://exp.host/--/api/v2/push/send";
+export const DEFAULT_CHANNEL_ID = "default";
 
 if (Platform.OS !== "web") {
   Notifications.setNotificationHandler({
@@ -29,10 +30,37 @@ export type NotificationPayload = {
   data?: Record<string, unknown>;
 };
 
+export type RemotePushTicketResult = {
+  id: string | null;
+  status: "ok";
+  raw: unknown;
+};
+
+type ExpoPushTicket = {
+  status?: string;
+  id?: string;
+  message?: string;
+  details?: {
+    error?: string;
+  };
+};
+
+type ExpoPushApiResponse = {
+  data?: ExpoPushTicket | ExpoPushTicket[];
+  errors?: Array<{
+    code?: string;
+    message?: string;
+  }>;
+};
+
+export function isValidExpoPushToken(token: string): boolean {
+  return /^(ExponentPushToken|ExpoPushToken)\[.+\]$/.test(token.trim());
+}
+
 export async function ensureAndroidNotificationChannel(): Promise<void> {
   if (Platform.OS !== "android") return;
 
-  await Notifications.setNotificationChannelAsync("default", {
+  await Notifications.setNotificationChannelAsync(DEFAULT_CHANNEL_ID, {
     name: "Notifikasi Utama",
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 250, 250, 250],
@@ -87,10 +115,19 @@ export async function registerForPushNotificationsAsync(): Promise<PushRegistrat
     Constants?.expoConfig?.extra?.eas?.projectId ??
     Constants?.easConfig?.projectId;
 
+  if (!projectId) {
+    return {
+      token: null,
+      permissionStatus,
+      error:
+        "extra.eas.projectId belum dikonfigurasi di app.json. Jalankan `eas init` atau tambahkan projectId EAS, dan gunakan development build (bukan Expo Go Android) untuk remote push.",
+    };
+  }
+
   try {
-    const tokenResponse = projectId
-      ? await Notifications.getExpoPushTokenAsync({ projectId })
-      : await Notifications.getExpoPushTokenAsync();
+    const tokenResponse = await Notifications.getExpoPushTokenAsync({
+      projectId,
+    });
 
     return {
       token: tokenResponse.data,
@@ -103,9 +140,7 @@ export async function registerForPushNotificationsAsync(): Promise<PushRegistrat
     return {
       token: null,
       permissionStatus,
-      error: projectId
-        ? message
-        : `${message} (Pastikan extra.eas.projectId sudah dikonfigurasi di app.json atau login EAS).`,
+      error: `${message} (Pastikan kredensial push FCM/APNs sudah dikonfigurasi dan aplikasi berjalan di development build.)`,
     };
   }
 }
@@ -113,6 +148,10 @@ export async function registerForPushNotificationsAsync(): Promise<PushRegistrat
 export async function sendImmediateLocalNotification(
   payload: NotificationPayload,
 ): Promise<string> {
+  if (Platform.OS === "web") {
+    throw new Error("Notifikasi lokal tidak didukung pada platform Web.");
+  }
+
   const status = await ensureNotificationPermission();
   if (status !== "granted") {
     throw new Error("Izin notifikasi belum diberikan.");
@@ -125,7 +164,7 @@ export async function sendImmediateLocalNotification(
       data: payload.data ?? {},
       sound: true,
     },
-    trigger: null,
+    trigger: Platform.OS === "android" ? { channelId: DEFAULT_CHANNEL_ID } : null,
   });
 }
 
@@ -133,6 +172,10 @@ export async function scheduleLocalNotification(
   payload: NotificationPayload,
   seconds: number,
 ): Promise<string> {
+  if (Platform.OS === "web") {
+    throw new Error("Notifikasi terjadwal tidak didukung pada platform Web.");
+  }
+
   const status = await ensureNotificationPermission();
   if (status !== "granted") {
     throw new Error("Izin notifikasi belum diberikan.");
@@ -149,8 +192,16 @@ export async function scheduleLocalNotification(
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: Math.max(1, Math.round(seconds)),
       repeats: false,
+      ...(Platform.OS === "android" ? { channelId: DEFAULT_CHANNEL_ID } : {}),
     },
   });
+}
+
+export async function getScheduledNotificationsAsync(): Promise<
+  Notifications.NotificationRequest[]
+> {
+  if (Platform.OS === "web") return [];
+  return Notifications.getAllScheduledNotificationsAsync();
 }
 
 export async function cancelAllScheduledNotifications(): Promise<void> {
@@ -163,7 +214,14 @@ export async function sendRemotePushTestNotification(params: {
   title: string;
   body: string;
   data?: Record<string, unknown>;
-}): Promise<unknown> {
+}): Promise<RemotePushTicketResult> {
+  const token = params.expoPushToken.trim();
+  if (!isValidExpoPushToken(token)) {
+    throw new Error(
+      "Format Expo Push Token tidak valid (harus diawali ExponentPushToken[...] atau ExpoPushToken[...]).",
+    );
+  }
+
   const response = await fetch(EXPO_PUSH_ENDPOINT, {
     method: "POST",
     headers: {
@@ -172,11 +230,12 @@ export async function sendRemotePushTestNotification(params: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      to: params.expoPushToken,
+      to: token,
       sound: "default",
       title: params.title,
       body: params.body,
       data: params.data ?? {},
+      channelId: DEFAULT_CHANNEL_ID,
     }),
   });
 
@@ -184,7 +243,34 @@ export async function sendRemotePushTestNotification(params: {
     throw new Error(`HTTP ${response.status} saat mengirim push notification.`);
   }
 
-  return response.json();
+  const result = (await response.json()) as ExpoPushApiResponse;
+
+  if (Array.isArray(result.errors) && result.errors.length > 0) {
+    const firstError = result.errors[0];
+    throw new Error(
+      firstError.message ??
+        firstError.code ??
+        "Expo Push API mengembalikan error.",
+    );
+  }
+
+  const ticket = Array.isArray(result.data) ? result.data[0] : result.data;
+  if (!ticket) {
+    throw new Error("Respons Expo Push API tidak berisi ticket.");
+  }
+
+  if (ticket.status === "error") {
+    const detail = ticket.details?.error ? ` (${ticket.details.error})` : "";
+    throw new Error(
+      `${ticket.message ?? "Pengiriman remote push ditolak."}${detail}`,
+    );
+  }
+
+  return {
+    id: ticket.id ?? null,
+    status: "ok",
+    raw: result,
+  };
 }
 
 export function resolveNotificationRoute(
@@ -196,7 +282,11 @@ export function resolveNotificationRoute(
   if (!route) return false;
 
   if (route === "/detail") {
-    const id = data.id !== undefined ? String(data.id) : "1";
+    const rawId = data.id;
+    const id =
+      rawId !== undefined && rawId !== null && String(rawId).trim() !== ""
+        ? String(rawId).trim()
+        : "1";
     router.push({
       pathname: "/detail",
       params: { id },
@@ -207,7 +297,6 @@ export function resolveNotificationRoute(
   if (
     route === "/" ||
     route === "/profil" ||
-    route === "/document" ||
     route === "/notifications" ||
     route === "/explore"
   ) {
