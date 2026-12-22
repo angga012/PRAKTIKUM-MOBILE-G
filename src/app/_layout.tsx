@@ -2,6 +2,7 @@ import { Stack } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import { AuthProvider, useAuth } from "@/contexts/AuthContexts";
+import { NotificationProvider } from "@/contexts/NotificationContext";
 
 function RootNavigator() {
   const { isLoading, session } = useAuth();
@@ -27,6 +28,8 @@ function RootNavigator() {
         <Stack.Screen name="detail" options={{ title: "Detail Alat" }} />
         <Stack.Screen name="explore" />
         <Stack.Screen name="profil" options={{ title: "Profil" }} />
+        <Stack.Screen name="notifications" options={{ title: "Notifikasi" }} />
+        <Stack.Screen name="document" options={{ title: "Pilih Dokumen" }} />
         <Stack.Screen name="loading" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>
@@ -40,7 +43,9 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <RootNavigator />
+      <NotificationProvider>
+        <RootNavigator />
+      </NotificationProvider>
     </AuthProvider>
   );
 }

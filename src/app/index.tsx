@@ -92,6 +92,19 @@ export default function HomeScreen() {
 
               <Text style={styles.welcome}>Mau sewa alat apa hari ini?</Text>
             </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Buka halaman notifikasi"
+              onPress={() => router.push("/notifications")}
+              style={apiStyles.notifButton}
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={22}
+                color="#2563EB"
+              />
+            </Pressable>
           </View>
 
           <View style={styles.banner}>
@@ -339,5 +352,15 @@ const apiStyles = StyleSheet.create({
     color: "#475569",
     fontSize: 12,
     lineHeight: 17,
+  },
+  notifButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

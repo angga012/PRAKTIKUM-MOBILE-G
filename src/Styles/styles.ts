@@ -194,7 +194,7 @@ export const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    gap: isWeb ? 160 : 72,
+    gap: isWeb ? 120 : 12,
     alignSelf: "center",
   },
 
