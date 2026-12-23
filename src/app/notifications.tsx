@@ -16,10 +16,11 @@ import {
 import { useNotifications } from "@/contexts/NotificationContext";
 import {
   cancelAllScheduledNotifications,
+  DAILY_ID,
   getScheduledNotificationsAsync,
   scheduleLocalNotification,
   sendImmediateLocalNotification,
-  sendRemotePushTestNotification,
+  sendRemotePushTestNotification
 } from "@/lib/notifications";
 
 const isWeb = Platform.OS === "web";
@@ -30,7 +31,7 @@ type RoutePreset = {
 };
 
 const ROUTE_PRESETS: RoutePreset[] = [
-  { label: "Detail Alat #1", data: { route: "/detail", id: "1" } },
+  { label: "Detail Alat", data: { route: "/detail", id: "1" } },
   { label: "Profil", data: { route: "/profil" } },
   { label: "Beranda", data: { route: "/" } },
 ];
@@ -50,9 +51,8 @@ export default function NotificationsScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSendingRemote, setIsSendingRemote] = useState(false);
   const [selectedPresetIndex, setSelectedPresetIndex] = useState(0);
-  const [customTitle, setCustomTitle] = useState("Pengingat Sewa Alat");
-  const [customBody, setCustomBody] = useState(
-    "Ketuk notifikasi ini untuk membuka halaman tujuan.",
+  const [customTitle, setCustomTitle] = useState("");
+  const [customBody, setCustomBody] = useState("",
   );
   const [manualPushToken, setManualPushToken] = useState("");
   const [lastTicketId, setLastTicketId] = useState<string | null>(null);
@@ -62,6 +62,7 @@ export default function NotificationsScreen() {
 
   const selectedPreset = ROUTE_PRESETS[selectedPresetIndex];
   const effectivePushToken = manualPushToken.trim() || expoPushToken || "";
+  const isDailyOn = scheduledItems.some(i => i.identifier === DAILY_ID);
 
   const refreshScheduled = useCallback(async () => {
     try {
@@ -200,7 +201,7 @@ export default function NotificationsScreen() {
         >
           <View style={styles.content}>
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>1. Pendaftaran Token Push</Text>
+              <Text style={styles.cardTitle}>Pendaftaran Token Push</Text>
               <View style={styles.infoRow}>
                 <Text style={styles.label}>Status Izin</Text>
                 <Text style={styles.value}>
@@ -247,10 +248,10 @@ export default function NotificationsScreen() {
 
             <View style={styles.card}>
               <Text style={styles.cardTitle}>
-                2. Pemberitahuan Lokal & Terjadwal
+                Pemberitahuan Lokal & Terjadwal
               </Text>
               <Text style={styles.description}>
-                Pilih rute tujuan saat notifikasi diketuk (In-App Routing):
+                Pilih rute tujuan saat notifikasi diketuk
               </Text>
 
               <View style={styles.presetRow}>
@@ -308,7 +309,7 @@ export default function NotificationsScreen() {
                   color="#FFFFFF"
                 />
                 <Text style={styles.buttonText}>
-                  Kirim Notifikasi Lokal Sekarang
+                  Kirim Notifikasi
                 </Text>
               </Pressable>
 
@@ -322,7 +323,7 @@ export default function NotificationsScreen() {
               >
                 <Ionicons name="time-outline" size={18} color="#2563EB" />
                 <Text style={styles.secondaryButtonText}>
-                  Jadwalkan Notifikasi (5 Detik)
+                  Notifikasi 5 Detik
                 </Text>
               </Pressable>
 
@@ -336,7 +337,7 @@ export default function NotificationsScreen() {
               >
                 <Ionicons name="close-circle-outline" size={18} color="#DC2626" />
                 <Text style={styles.dangerOutlineText}>
-                  Batalkan Semua Jadwal
+                  Batal Semua Jadwal
                 </Text>
               </Pressable>
 
@@ -357,7 +358,7 @@ export default function NotificationsScreen() {
 
                 {scheduledItems.length === 0 ? (
                   <Text style={styles.emptyScheduledText}>
-                    Tidak ada notifikasi terjadwal saat ini.
+                    Tidak ada notifikasi.
                   </Text>
                 ) : (
                   scheduledItems.map((item) => (
@@ -376,16 +377,14 @@ export default function NotificationsScreen() {
 
             <View style={styles.card}>
               <Text style={styles.cardTitle}>
-                3. Pengujian Push Jarak Jauh (Remote Push)
+                Pengujian Push Jarak Jauh
               </Text>
               <Text style={styles.description}>
-                Kirim push notification melalui Expo Push API menggunakan token
-                perangkat otomatis di atas, atau tempel token perangkat lain di
-                bawah ini.
+                Kirim push notification melalui Expo Push API.
               </Text>
 
               <Text style={styles.inputLabel}>
-                Token Tujuan (opsional, default token perangkat ini)
+                Token Tujuan
               </Text>
               <TextInput
                 value={manualPushToken}
@@ -411,7 +410,7 @@ export default function NotificationsScreen() {
                 style={({ pressed }) => [
                   styles.primaryButton,
                   (!effectivePushToken || isSendingRemote || pressed) &&
-                    styles.buttonMuted,
+                  styles.buttonMuted,
                 ]}
               >
                 {isSendingRemote ? (
@@ -420,7 +419,7 @@ export default function NotificationsScreen() {
                   <>
                     <Ionicons name="send-outline" size={18} color="#FFFFFF" />
                     <Text style={styles.buttonText}>
-                      Kirim Uji Remote Push (Expo API)
+                      Kirim Uji Remote Push
                     </Text>
                   </>
                 )}
@@ -448,11 +447,11 @@ export default function NotificationsScreen() {
 
             <View style={styles.card}>
               <Text style={styles.cardTitle}>
-                4. Penerima Pemberitahuan & Perutean
+                Penerima Pemberitahuan & Perutean
               </Text>
               <View style={styles.infoRow}>
                 <Text style={styles.label}>
-                  Notifikasi Terakhir Diterima (Foreground)
+                  Notifikasi Terakhir Diterima
                 </Text>
                 <Text style={styles.value}>
                   {lastNotification
@@ -469,15 +468,16 @@ export default function NotificationsScreen() {
 
               <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
                 <Text style={styles.label}>
-                  Respon Ketukan Terakhir (In-App Routing)
+                  Respon Ketukan Terakhir
                 </Text>
                 <Text style={styles.codeText}>
                   {lastResponseData
                     ? JSON.stringify(lastResponseData)
-                    : "Belum ada notifikasi yang diketuk"}
+                    : "Belum ada notifikasi"}
                 </Text>
               </View>
             </View>
+
           </View>
         </ScrollView>
       </View>

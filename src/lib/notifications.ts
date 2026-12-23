@@ -209,6 +209,30 @@ export async function cancelAllScheduledNotifications(): Promise<void> {
   await Notifications.cancelAllScheduledNotificationsAsync();
 }
 
+export const DAILY_ID = "daily-reminder";
+
+export async function toggleDailyReminder(enable: boolean) {
+  await Notifications.cancelScheduledNotificationAsync(DAILY_ID);
+  if (!enable) return;
+  await ensureNotificationPermission();
+
+  await Notifications.scheduleNotificationAsync({
+    identifier: DAILY_ID,
+    content: {
+      title: "Pengingat Sewa",
+      body: "Cek sewa alat hari ini.",
+      data: { route: "/" },
+      sound: true,
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+      seconds: 5,
+      repeats: false,
+      ...(Platform.OS === "android" ? { channelId: DEFAULT_CHANNEL_ID } : {}),
+    },
+  });
+}
+
 export async function sendRemotePushTestNotification(params: {
   expoPushToken: string;
   title: string;
@@ -249,8 +273,8 @@ export async function sendRemotePushTestNotification(params: {
     const firstError = result.errors[0];
     throw new Error(
       firstError.message ??
-        firstError.code ??
-        "Expo Push API mengembalikan error.",
+      firstError.code ??
+      "Expo Push API mengembalikan error.",
     );
   }
 
