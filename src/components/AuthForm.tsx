@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -20,7 +21,10 @@ type AuthFormProps = {
 export default function AuthForm({ mode }: AuthFormProps) {
   const isSignUp = mode === "signUp";
   const { action, clearError, error, signIn, signUp } = useAuth();
+  const [nama, setNama] = useState("");
   const [email, setEmail] = useState("");
+  const [status, setStatus] = useState("");
+  const [kampus, setKampus] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [success, setSuccess] = useState<string | null>(null);
@@ -39,8 +43,16 @@ export default function AuthForm({ mode }: AuthFormProps) {
     clearFeedback();
 
     const normalizedEmail = email.trim();
+    if (isSignUp && !nama.trim()) {
+      setValidationError("Nama wajib diisi.");
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       setValidationError("Masukkan alamat email yang valid.");
+      return;
+    }
+    if (isSignUp && !status.trim()) {
+      setValidationError("Status wajib diisi.");
       return;
     }
     if (password.length < 6) {
@@ -55,7 +67,11 @@ export default function AuthForm({ mode }: AuthFormProps) {
     setIsSubmitting(true);
     try {
       const errorMessage = isSignUp
-        ? await signUp(normalizedEmail, password)
+        ? await signUp(normalizedEmail, password, {
+          name: nama.trim(),
+          status: status.trim(),
+          campus: kampus.trim(),
+        })
         : await signIn(normalizedEmail, password);
 
       if (errorMessage) {
@@ -78,114 +94,172 @@ export default function AuthForm({ mode }: AuthFormProps) {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={styles.outer}
     >
-      <View style={styles.card}>
-        <Text style={styles.eyebrow}>SEWA ALAT BANGUNAN</Text>
-        <Text style={styles.title}>
-          {isSignUp ? "Buat akun" : "Selamat datang"}
-        </Text>
-        <Text style={styles.subtitle}>
-          {isSignUp
-            ? "Daftar untuk melanjutkan."
-            : "Masuk untuk melanjutkan ke aplikasi."}
-        </Text>
-
-        <Text style={styles.label}>Email</Text>
-        <TextInput
-          autoCapitalize="none"
-          autoComplete="email"
-          autoCorrect={false}
-          accessibilityLabel="Email"
-          keyboardType="email-address"
-          onChangeText={(value) => {
-            setEmail(value);
-            clearFeedback();
-          }}
-          placeholder="nama@email.com"
-          placeholderTextColor="#94A3B8"
-          returnKeyType="next"
-          style={styles.input}
-          value={email}
-        />
-
-        <Text style={styles.label}>Kata sandi</Text>
-        <TextInput
-          autoCapitalize="none"
-          autoComplete={isSignUp ? "new-password" : "current-password"}
-          accessibilityLabel="Kata sandi"
-          onChangeText={(value) => {
-            setPassword(value);
-            clearFeedback();
-          }}
-          onSubmitEditing={() => {
-            if (!isSignUp) void handleSubmit();
-          }}
-          placeholder="Minimal 6 karakter"
-          placeholderTextColor="#94A3B8"
-          returnKeyType={isSignUp ? "next" : "go"}
-          secureTextEntry
-          style={styles.input}
-          value={password}
-        />
-
-        {isSignUp && (
-          <>
-            <Text style={styles.label}>Konfirmasi kata sandi</Text>
-            <TextInput
-              autoCapitalize="none"
-              accessibilityLabel="Konfirmasi kata sandi"
-              onChangeText={(value) => {
-                setConfirmation(value);
-                clearFeedback();
-              }}
-              onSubmitEditing={() => void handleSubmit()}
-              placeholder="Ulangi kata sandi"
-              placeholderTextColor="#94A3B8"
-              returnKeyType="go"
-              secureTextEntry
-              style={styles.input}
-              value={confirmation}
-            />
-          </>
-        )}
-
-        {(validationError || error) && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {validationError || error}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+      >
+        <View style={styles.card}>
+          <Text style={styles.eyebrow}>SEWA ALAT BANGUNAN</Text>
+          <Text style={styles.title}>
+            {isSignUp ? "Buat akun" : "Selamat datang"}
           </Text>
-        )}
-        {success && <Text style={styles.success}>{success}</Text>}
+          <Text style={styles.subtitle}>
+            {isSignUp
+              ? "Lengkapi data di bawah untuk mendaftar."
+              : "Masuk untuk melanjutkan ke aplikasi."}
+          </Text>
 
-        <Pressable
-          accessibilityRole="button"
-          disabled={isBusy}
-          onPress={() => void handleSubmit()}
-          style={({ pressed }) => [
-            styles.button,
-            (pressed || isBusy) && styles.buttonMuted,
-          ]}
-        >
-          {isBusy ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.buttonText}>
-              {isSignUp ? "Daftar" : "Masuk"}
+          {isSignUp && (
+            <>
+              <Text style={styles.label}>Nama</Text>
+              <TextInput
+                autoCapitalize="words"
+                accessibilityLabel="Nama"
+                onChangeText={(value) => {
+                  setNama(value);
+                  clearFeedback();
+                }}
+                placeholder="Nama lengkap"
+                placeholderTextColor="#94A3B8"
+                returnKeyType="next"
+                style={styles.input}
+                value={nama}
+              />
+            </>
+          )}
+
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            autoCapitalize="none"
+            autoComplete="email"
+            autoCorrect={false}
+            accessibilityLabel="Email"
+            keyboardType="email-address"
+            onChangeText={(value) => {
+              setEmail(value);
+              clearFeedback();
+            }}
+            placeholder="nama@email.com"
+            placeholderTextColor="#94A3B8"
+            returnKeyType="next"
+            style={styles.input}
+            value={email}
+          />
+
+          {isSignUp && (
+            <>
+              <Text style={styles.label}>Status</Text>
+              <TextInput
+                autoCapitalize="words"
+                accessibilityLabel="Status"
+                onChangeText={(value) => {
+                  setStatus(value);
+                  clearFeedback();
+                }}
+                placeholder="Contoh: Mahasiswa / Pekerja / Umum"
+                placeholderTextColor="#94A3B8"
+                returnKeyType="next"
+                style={styles.input}
+                value={status}
+              />
+
+              <Text style={styles.label}>Kampus (Opsional)</Text>
+              <TextInput
+                autoCapitalize="words"
+                accessibilityLabel="Kampus"
+                onChangeText={(value) => {
+                  setKampus(value);
+                  clearFeedback();
+                }}
+                placeholder="Nama kampus (jika mahasiswa)"
+                placeholderTextColor="#94A3B8"
+                returnKeyType="next"
+                style={styles.input}
+                value={kampus}
+              />
+            </>
+          )}
+
+          <Text style={styles.label}>Kata sandi</Text>
+          <TextInput
+            autoCapitalize="none"
+            autoComplete={isSignUp ? "new-password" : "current-password"}
+            accessibilityLabel="Kata sandi"
+            onChangeText={(value) => {
+              setPassword(value);
+              clearFeedback();
+            }}
+            onSubmitEditing={() => {
+              if (!isSignUp) void handleSubmit();
+            }}
+            placeholder="Minimal 6 karakter"
+            placeholderTextColor="#94A3B8"
+            returnKeyType={isSignUp ? "next" : "go"}
+            secureTextEntry
+            style={styles.input}
+            value={password}
+          />
+
+          {isSignUp && (
+            <>
+              <Text style={styles.label}>Konfirmasi kata sandi</Text>
+              <TextInput
+                autoCapitalize="none"
+                accessibilityLabel="Konfirmasi kata sandi"
+                onChangeText={(value) => {
+                  setConfirmation(value);
+                  clearFeedback();
+                }}
+                onSubmitEditing={() => void handleSubmit()}
+                placeholder="Ulangi kata sandi"
+                placeholderTextColor="#94A3B8"
+                returnKeyType="go"
+                secureTextEntry
+                style={styles.input}
+                value={confirmation}
+              />
+            </>
+          )}
+
+          {(validationError || error) && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {validationError || error}
             </Text>
           )}
-        </Pressable>
+          {success && <Text style={styles.success}>{success}</Text>}
 
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
-            {isSignUp ? "Sudah punya akun? " : "Belum punya akun? "}
-          </Text>
-          <Link
-            href={isSignUp ? "/sign-in" : "/sign-up"}
-            onPress={clearError}
-            style={styles.link}
+          <Pressable
+            accessibilityRole="button"
+            disabled={isBusy}
+            onPress={() => void handleSubmit()}
+            style={({ pressed }) => [
+              styles.button,
+              (pressed || isBusy) && styles.buttonMuted,
+            ]}
           >
-            {isSignUp ? "Masuk" : "Daftar"}
-          </Link>
+            {isBusy ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.buttonText}>
+                {isSignUp ? "Daftar" : "Masuk"}
+              </Text>
+            )}
+          </Pressable>
+
+          <View style={styles.footer}>
+            <Text style={styles.footerText}>
+              {isSignUp ? "Sudah punya akun? " : "Belum punya akun? "}
+            </Text>
+            <Link
+              href={isSignUp ? "/sign-in" : "/sign-up"}
+              onPress={clearError}
+              style={styles.link}
+            >
+              {isSignUp ? "Masuk" : "Daftar"}
+            </Link>
+          </View>
         </View>
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -193,9 +267,12 @@ export default function AuthForm({ mode }: AuthFormProps) {
 const styles = StyleSheet.create({
   outer: {
     flex: 1,
+    backgroundColor: "#F1F5F9",
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: "center",
     padding: 20,
-    backgroundColor: "#F1F5F9",
   },
   card: {
     width: "100%",
@@ -280,5 +357,18 @@ const styles = StyleSheet.create({
     color: "#2563EB",
     fontSize: 13,
     fontWeight: "700",
+  },
+  adminHintBox: {
+    marginTop: 14,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+  },
+  adminHintText: {
+    color: "#1E40AF",
+    fontSize: 12,
+    textAlign: "center",
   },
 });

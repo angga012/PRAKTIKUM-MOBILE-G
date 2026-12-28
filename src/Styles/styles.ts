@@ -174,11 +174,10 @@ export const styles = StyleSheet.create({
     flexWrap: "wrap",
     justifyContent: "space-between",
     rowGap: 16,
-    columnGap: isWeb ? 18 : 12,
   },
 
   alatItem: {
-    width: isWeb ? "23.5%" : "48%",
+    width: "48.5%",
     marginBottom: 4,
   },
 

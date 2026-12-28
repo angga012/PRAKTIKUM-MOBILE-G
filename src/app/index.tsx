@@ -13,26 +13,30 @@ import {
 } from "react-native";
 
 import AlatCard from "../components/AlatCard";
-import { daftarAlat } from "../Data/alat";
+import { useAlat } from "../contexts/AlatContext";
+import { useAuth } from "../contexts/AuthContexts";
 import { getApiTools } from "../Data/api";
 import { styles } from "../Styles/styles";
 import type { ApiTool } from "../Types/api";
 
 export default function HomeScreen() {
+  const { isAdmin, session } = useAuth();
+  const { alatList } = useAlat();
+  const userName =
+    (typeof session?.user.user_metadata?.name === "string" &&
+      session.user.user_metadata.name.trim()) ||
+    (isAdmin ? "Admin" : "Pengguna");
   const { width } = useWindowDimensions();
   const isWeb = Platform.OS === "web";
   const mobileCardWidth = Math.max(140, (width - 32 - 12) / 2);
-  const itemWidth = !isWeb ? mobileCardWidth : width < 1050 ? "31.5%" : "23.5%";
+  const itemWidth = !isWeb ? mobileCardWidth : "48.5%";
 
-  const [jumlahAlat, setJumlahAlat] = useState(0);
   const [alatApi, setAlatApi] = useState<ApiTool[]>([]);
   const [memuatApi, setMemuatApi] = useState(true);
   const [errorApi, setErrorApi] = useState<string | null>(null);
   const [percobaanMuat, setPercobaanMuat] = useState(0);
 
-  useEffect(() => {
-    setJumlahAlat(daftarAlat.length);
-  }, []);
+  const jumlahAlat = alatList.length;
 
   useEffect(() => {
     let masihTerpasang = true;
@@ -88,23 +92,41 @@ export default function HomeScreen() {
         >
           <View style={styles.topHeader}>
             <View>
-              <Text style={styles.greeting}>Halo, Taufik 👋</Text>
+              <Text style={styles.greeting}>Halo, {userName} 👋</Text>
 
-              <Text style={styles.welcome}>Mau sewa alat apa hari ini?</Text>
+              <Text style={styles.welcome}>Mau Sewa Alat Apa?</Text>
             </View>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Buka halaman notifikasi"
-              onPress={() => router.push("/notifications")}
-              style={apiStyles.notifButton}
-            >
-              <Ionicons
-                name="notifications-outline"
-                size={22}
-                color="#2563EB"
-              />
-            </Pressable>
+            <View style={apiStyles.headerActions}>
+              {isAdmin && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Buka panel admin"
+                  onPress={() => router.push("/admin")}
+                  style={apiStyles.adminButton}
+                >
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={18}
+                    color="#FFFFFF"
+                  />
+                  <Text style={apiStyles.adminButtonText}>Admin</Text>
+                </Pressable>
+              )}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Buka halaman notifikasi"
+                onPress={() => router.push("/notifications")}
+                style={apiStyles.notifButton}
+              >
+                <Ionicons
+                  name="notifications-outline"
+                  size={22}
+                  color="#2563EB"
+                />
+              </Pressable>
+            </View>
           </View>
 
           <View style={styles.banner}>
@@ -163,16 +185,23 @@ export default function HomeScreen() {
             <Text style={styles.totalAlat}>{jumlahAlat} alat</Text>
           </View>
 
-          <View style={styles.alatGrid}>
-            {daftarAlat.map((alat) => (
-              <View
-                key={alat.id}
-                style={[styles.alatItem, { width: itemWidth }]}
-              >
-                <AlatCard alat={alat} onPress={() => handleDetail(alat.id)} />
-              </View>
-            ))}
-          </View>
+          {alatList.length === 0 ? (
+            <Text style={apiStyles.statusCard}>
+              Belum ada alat tersedia. Silakan login sebagai Admin untuk
+              menambahkan alat.
+            </Text>
+          ) : (
+            <View style={styles.alatGrid}>
+              {alatList.map((alat) => (
+                <View
+                  key={alat.id}
+                  style={[styles.alatItem, { width: itemWidth }]}
+                >
+                  <AlatCard alat={alat} onPress={() => handleDetail(alat.id)} />
+                </View>
+              ))}
+            </View>
+          )}
 
           <View style={apiStyles.section}>
             <View style={styles.sectionHeader}>
@@ -352,6 +381,25 @@ const apiStyles = StyleSheet.create({
     color: "#475569",
     fontSize: 12,
     lineHeight: 17,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  adminButton: {
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: "#2563EB",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  adminButtonText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
   },
   notifButton: {
     width: 44,

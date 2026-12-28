@@ -19,47 +19,34 @@ export default function AlatCard({
 }: AlatCardProps) {
   return (
     <View style={styles.card}>
-
       <Image
         source={{ uri: alat.gambar }}
         style={styles.gambar}
-        resizeMode="cover"
+        resizeMode="contain"
       />
 
-      <Text
-        style={styles.nama}
-        numberOfLines={1}
-      >
+      <Text style={styles.nama} numberOfLines={1}>
         {alat.nama}
       </Text>
 
-      <Text
-        style={styles.kategori}
-        numberOfLines={1}
-      >
+      <Text style={styles.kategori} numberOfLines={1}>
         {alat.kategori}
       </Text>
 
       <View style={styles.priceContainer}>
-        <Text style={styles.priceLabel}>
-          Mulai dari
-        </Text>
+        <Text style={styles.priceLabel}>Mulai dari</Text>
 
         <Text style={styles.harga}>
           Rp {alat.hargaSewa.toLocaleString('id-ID')}
         </Text>
 
-        <Text style={styles.perHari}>
-          /hari
-        </Text>
+        <Text style={styles.perHari}>/hari</Text>
       </View>
 
       <View style={styles.stockBox}>
         <View style={styles.stockDot} />
 
-        <Text style={styles.stockText}>
-          {alat.stok} tersedia
-        </Text>
+        <Text style={styles.stockText}>{alat.stok} tersedia</Text>
       </View>
 
       <Pressable
@@ -67,11 +54,8 @@ export default function AlatCard({
         style={styles.button}
         onPress={onPress}
       >
-        <Text style={styles.buttonText}>
-          Lihat Detail
-        </Text>
+        <Text style={styles.buttonText}>Lihat Detail</Text>
       </Pressable>
-
     </View>
   );
 }
@@ -89,10 +73,10 @@ const styles = StyleSheet.create({
 
   gambar: {
     width: '100%',
-    height: 128,
+    height: 150,
     borderRadius: 13,
     marginBottom: 12,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
 
   nama: {

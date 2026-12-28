@@ -20,7 +20,8 @@ import {
   getScheduledNotificationsAsync,
   scheduleLocalNotification,
   sendImmediateLocalNotification,
-  sendRemotePushTestNotification
+  sendRemotePushTestNotification,
+  toggleDailyReminder
 } from "@/lib/notifications";
 
 const isWeb = Platform.OS === "web";
@@ -477,6 +478,16 @@ export default function NotificationsScreen() {
                 </Text>
               </View>
             </View>
+
+            <Pressable
+              onPress={() => void toggleDailyReminder(!isDailyOn).then(refreshScheduled)}
+              style={styles.primaryButton}
+            >
+              <Text style={styles.buttonText}>
+                {isDailyOn ? "OFF" : "NO"}
+              </Text>
+
+            </Pressable>
 
           </View>
         </ScrollView>

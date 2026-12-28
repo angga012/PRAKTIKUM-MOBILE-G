@@ -81,7 +81,7 @@ export async function ensureNotificationPermission(): Promise<string> {
   }
 
   const { status } = await Notifications.requestPermissionsAsync();
-  return status;
+  return status; //NUA
 }
 
 export async function registerForPushNotificationsAsync(): Promise<PushRegistrationResult> {
@@ -143,7 +143,7 @@ export async function registerForPushNotificationsAsync(): Promise<PushRegistrat
       error: `${message} (Pastikan kredensial push FCM/APNs sudah dikonfigurasi dan aplikasi berjalan di development build.)`,
     };
   }
-}
+} // ICA
 
 export async function sendImmediateLocalNotification(
   payload: NotificationPayload,
@@ -219,8 +219,8 @@ export async function toggleDailyReminder(enable: boolean) {
   await Notifications.scheduleNotificationAsync({
     identifier: DAILY_ID,
     content: {
-      title: "Pengingat Sewa",
-      body: "Cek sewa alat hari ini.",
+      title: "Pengingat Sewa Alat",
+      body: "Cek Sewa Alat Hari ini.",
       data: { route: "/" },
       sound: true,
     },
@@ -231,7 +231,7 @@ export async function toggleDailyReminder(enable: boolean) {
       ...(Platform.OS === "android" ? { channelId: DEFAULT_CHANNEL_ID } : {}),
     },
   });
-}
+}// TOLU
 
 export async function sendRemotePushTestNotification(params: {
   expoPushToken: string;

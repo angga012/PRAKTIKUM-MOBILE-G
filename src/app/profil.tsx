@@ -10,18 +10,24 @@ import {
 } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
+import { useSewa } from "@/contexts/SewaContext";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Battery from "expo-battery";
 import * as Device from "expo-device";
 import * as Location from "expo-location";
-
 import { router } from "expo-router";
 
 const isWeb = Platform.OS === "web";
 
+type SectionKey = "mahasiswa" | "riwayat" | "perangkat" | "lokasi" | "baterai";
+
 export default function ProfilScreen() {
-  const { action, error: authError, session, signOut } = useAuth();
+  const { action, error: authError, isAdmin, role, session, signOut } =
+    useAuth();
+  const { pesananList } = useSewa();
   const isSigningOut = action === "signOut";
+
+  const [openSection, setOpenSection] = useState<SectionKey | null>(null);
   const [batteryLevel, setBatteryLevel] = useState(-1);
   const [batteryState, setBatteryState] = useState(
     Battery.BatteryState.UNKNOWN,
@@ -31,6 +37,23 @@ export default function ProfilScreen() {
   );
   const [isLoadingLocation, setIsLoadingLocation] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+
+  const metadata = session?.user.user_metadata ?? {};
+  const userName =
+    (typeof metadata.name === "string" && metadata.name.trim()) ||
+    (isAdmin
+      ? "Administrator"
+      : session?.user.email?.split("@")[0] || "Pengguna");
+  const userEmail = session?.user.email ?? "-";
+  const userStatus =
+    (typeof metadata.status === "string" && metadata.status.trim()) ||
+    (isAdmin ? "Admin" : "-");
+  const userCampus =
+    (typeof metadata.campus === "string" && metadata.campus.trim()) || "-";
+  const myOrders = pesananList.filter(
+    (order) => order.penyewaEmail === userEmail,
+  );
+
   const batteryLevelLabel =
     batteryLevel < 0 ? "Tidak tersedia" : `${Math.round(batteryLevel * 100)}%`;
   const batteryStateLabel =
@@ -72,6 +95,10 @@ export default function ProfilScreen() {
       isMounted = false;
     };
   }, []);
+
+  const toggleSection = (key: SectionKey) => {
+    setOpenSection((prev) => (prev === key ? null : key));
+  };
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -137,151 +164,350 @@ export default function ProfilScreen() {
           contentContainerStyle={styles.scrollContent}
         >
           <View style={styles.content}>
-            <View style={styles.headerContent}>
-              <Text style={styles.pageTitle}>Profil Mahasiswa</Text>
-
-              <Text style={styles.subtitle}>Informasi mahasiswa</Text>
-            </View>
-
             <View style={styles.profileCard}>
               <View style={styles.profileIcon}>
-                <Ionicons name="person" size={42} color="#2563EB" />
+                <Ionicons name="person" size={40} color="#2563EB" />
               </View>
 
-              <Text style={styles.name}>Anggara Aribawa Paramesti</Text>
+              <Text style={styles.name}>{userName}</Text>
+              <Text style={styles.emailSubtitle}>{userEmail}</Text>
 
-              <Text style={styles.nim}>202410370110346</Text>
-            </View>
-
-            <View style={styles.infoCard}>
-              <Text style={styles.cardTitle}>Data Mahasiswa</Text>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Nama</Text>
-
-                <Text style={styles.value}>Taufikurahman</Text>
-              </View>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>NIM</Text>
-
-                <Text style={styles.value}>202410370110103</Text>
-              </View>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Email Akun</Text>
-
-                <Text style={styles.value}>{session?.user.email ?? "-"}</Text>
-              </View>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Program Studi</Text>
-
-                <Text style={styles.value}>Informatika</Text>
-              </View>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Universitas</Text>
-
-                <Text style={styles.value}>
-                  Universitas Muhammadiyah Malang
-                </Text>
+              <View style={styles.badgeRow}>
+                {userStatus !== "-" &&
+                  userStatus.toLowerCase() !==
+                    (role === "admin" ? "admin" : "user") && (
+                    <View style={styles.profileBadge}>
+                      <Text style={styles.profileBadgeText}>{userStatus}</Text>
+                    </View>
+                  )}
+                <View style={styles.profileBadge}>
+                  <Text style={styles.profileBadgeText}>
+                    {role === "admin" ? "Admin" : "User"}
+                  </Text>
+                </View>
               </View>
             </View>
 
-            <View style={[styles.infoCard, { marginTop: 16 }]}>
-              <Text style={styles.cardTitle}>Informasi Perangkat</Text>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Produsen</Text>
-                <Text style={styles.value}>
-                  {Device.manufacturer ?? "Tidak diketahui"}
-                </Text>
-              </View>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Model</Text>
-                <Text style={styles.value}>
-                  {Device.modelName ?? "Tidak diketahui"}
-                </Text>
-              </View>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Sistem Operasi</Text>
-                <Text style={styles.value}>
-                  {`${Platform.OS} ${Device.osVersion ?? ""}`.trim()}
-                </Text>
-              </View>
-            </View>
-
-            <View style={[styles.infoCard, { marginTop: 16 }]}>
-              <Text style={styles.cardTitle}>Lokasi Saat Ini</Text>
-              <Text style={styles.locationDescription}>
-                Lokasi hanya diambil saat Anda menekan tombol.
-              </Text>
-
-              {location && (
-                <>
-                  <View style={styles.infoItem}>
-                    <Text style={styles.label}>Latitude</Text>
-                    <Text style={styles.value}>
-                      {location.coords.latitude.toFixed(6)}
-                    </Text>
+            <View style={styles.sectionList}>
+              <View style={styles.accordionCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => toggleSection("mahasiswa")}
+                  style={styles.accordionHeader}
+                >
+                  <View style={styles.accordionLeft}>
+                    <View style={styles.accordionIconBox}>
+                      <Ionicons
+                        name="person-outline"
+                        size={20}
+                        color="#2563EB"
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.accordionTitle}>Data Mahasiswa</Text>
+                      <Text style={styles.accordionSubtitle}>
+                        Nama, email, status, dan kampus
+                      </Text>
+                    </View>
                   </View>
+                  <Ionicons
+                    name={
+                      openSection === "mahasiswa"
+                        ? "chevron-down"
+                        : "chevron-forward"
+                    }
+                    size={20}
+                    color="#64748B"
+                  />
+                </Pressable>
 
-                  <View style={styles.infoItem}>
-                    <Text style={styles.label}>Longitude</Text>
-                    <Text style={styles.value}>
-                      {location.coords.longitude.toFixed(6)}
-                    </Text>
+                {openSection === "mahasiswa" && (
+                  <View style={styles.accordionBody}>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Nama</Text>
+                      <Text style={styles.value}>{userName}</Text>
+                    </View>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Email</Text>
+                      <Text style={styles.value}>{userEmail}</Text>
+                    </View>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Status</Text>
+                      <Text style={styles.value}>{userStatus}</Text>
+                    </View>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Kampus</Text>
+                      <Text style={styles.value}>{userCampus}</Text>
+                    </View>
+                    <View style={[styles.infoItem, styles.infoItemLast]}>
+                      <Text style={styles.label}>Peran Akses (Role)</Text>
+                      <Text style={styles.value}>
+                        {role === "admin"
+                          ? "Admin (Kelola Katalog)"
+                          : "User (Penyewa)"}
+                      </Text>
+                    </View>
                   </View>
-                </>
-              )}
-
-              {locationError && (
-                <Text accessibilityRole="alert" style={styles.errorText}>
-                  {locationError}
-                </Text>
-              )}
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Ambil lokasi saat ini"
-                disabled={isLoadingLocation}
-                onPress={() => void handleGetLocation()}
-                style={({ pressed }) => [
-                  styles.locationButton,
-                  (pressed || isLoadingLocation) && styles.locationButtonMuted,
-                ]}
-              >
-                {isLoadingLocation ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
-                ) : (
-                  <>
-                    <Ionicons
-                      name="location-outline"
-                      size={19}
-                      color="#FFFFFF"
-                    />
-                    <Text style={styles.locationButtonText}>
-                      {location ? "Perbarui Lokasi" : "Ambil Lokasi"}
-                    </Text>
-                  </>
                 )}
-              </Pressable>
-            </View>
-
-            <View style={[styles.infoCard, { marginTop: 16 }]}>
-              <Text style={styles.cardTitle}>Status Baterai</Text>
-
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Level Baterai</Text>
-                <Text style={styles.value}>{batteryLevelLabel}</Text>
               </View>
 
-              <View style={styles.infoItem}>
-                <Text style={styles.label}>Status Pengisian</Text>
-                <Text style={styles.value}>{batteryStateLabel}</Text>
+              <View style={styles.accordionCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => toggleSection("riwayat")}
+                  style={styles.accordionHeader}
+                >
+                  <View style={styles.accordionLeft}>
+                    <View style={styles.accordionIconBox}>
+                      <Ionicons
+                        name="receipt-outline"
+                        size={20}
+                        color="#2563EB"
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.accordionTitle}>
+                        Riwayat Sewa ({myOrders.length})
+                      </Text>
+                      <Text style={styles.accordionSubtitle}>
+                        Status pengajuan dan pembayaran QRIS
+                      </Text>
+                    </View>
+                  </View>
+                  <Ionicons
+                    name={
+                      openSection === "riwayat"
+                        ? "chevron-down"
+                        : "chevron-forward"
+                    }
+                    size={20}
+                    color="#64748B"
+                  />
+                </Pressable>
+
+                {openSection === "riwayat" && (
+                  <View style={styles.accordionBody}>
+                    {myOrders.length === 0 ? (
+                      <Text style={styles.locationDescription}>
+                        Belum ada pengajuan sewa alat.
+                      </Text>
+                    ) : (
+                      myOrders.map((order, idx) => (
+                        <View
+                          key={order.id}
+                          style={[
+                            styles.infoItem,
+                            idx === myOrders.length - 1 && styles.infoItemLast,
+                          ]}
+                        >
+                          <Text style={styles.value}>{order.alatNama}</Text>
+                          <Text style={styles.label}>
+                            {order.jumlah} unit × {order.hari} hari • Rp{" "}
+                            {order.totalHarga.toLocaleString("id-ID")}
+                          </Text>
+                          <Text style={styles.orderStatusLabel}>
+                            Status: {order.status}
+                          </Text>
+                        </View>
+                      ))
+                    )}
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.accordionCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => toggleSection("perangkat")}
+                  style={styles.accordionHeader}
+                >
+                  <View style={styles.accordionLeft}>
+                    <View style={styles.accordionIconBox}>
+                      <Ionicons
+                        name="phone-portrait-outline"
+                        size={20}
+                        color="#2563EB"
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.accordionTitle}>
+                        Informasi Perangkat
+                      </Text>
+                      <Text style={styles.accordionSubtitle}>
+                        Produsen, model, dan sistem operasi
+                      </Text>
+                    </View>
+                  </View>
+                  <Ionicons
+                    name={
+                      openSection === "perangkat"
+                        ? "chevron-down"
+                        : "chevron-forward"
+                    }
+                    size={20}
+                    color="#64748B"
+                  />
+                </Pressable>
+
+                {openSection === "perangkat" && (
+                  <View style={styles.accordionBody}>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Produsen</Text>
+                      <Text style={styles.value}>
+                        {Device.manufacturer ?? "Tidak diketahui"}
+                      </Text>
+                    </View>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Model</Text>
+                      <Text style={styles.value}>
+                        {Device.modelName ?? "Tidak diketahui"}
+                      </Text>
+                    </View>
+                    <View style={[styles.infoItem, styles.infoItemLast]}>
+                      <Text style={styles.label}>Sistem Operasi</Text>
+                      <Text style={styles.value}>
+                        {`${Platform.OS} ${Device.osVersion ?? ""}`.trim()}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.accordionCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => toggleSection("lokasi")}
+                  style={styles.accordionHeader}
+                >
+                  <View style={styles.accordionLeft}>
+                    <View style={styles.accordionIconBox}>
+                      <Ionicons
+                        name="location-outline"
+                        size={20}
+                        color="#2563EB"
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.accordionTitle}>Lokasi Saat Ini</Text>
+                      <Text style={styles.accordionSubtitle}>
+                        Koordinat GPS perangkat saat diminta
+                      </Text>
+                    </View>
+                  </View>
+                  <Ionicons
+                    name={
+                      openSection === "lokasi"
+                        ? "chevron-down"
+                        : "chevron-forward"
+                    }
+                    size={20}
+                    color="#64748B"
+                  />
+                </Pressable>
+
+                {openSection === "lokasi" && (
+                  <View style={styles.accordionBody}>
+                    <Text style={styles.locationDescription}>
+                      Lokasi hanya diambil saat Anda menekan tombol.
+                    </Text>
+
+                    {location && (
+                      <>
+                        <View style={styles.infoItem}>
+                          <Text style={styles.label}>Latitude</Text>
+                          <Text style={styles.value}>
+                            {location.coords.latitude.toFixed(6)}
+                          </Text>
+                        </View>
+                        <View style={styles.infoItem}>
+                          <Text style={styles.label}>Longitude</Text>
+                          <Text style={styles.value}>
+                            {location.coords.longitude.toFixed(6)}
+                          </Text>
+                        </View>
+                      </>
+                    )}
+
+                    {locationError && (
+                      <Text accessibilityRole="alert" style={styles.errorText}>
+                        {locationError}
+                      </Text>
+                    )}
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Ambil lokasi saat ini"
+                      disabled={isLoadingLocation}
+                      onPress={() => void handleGetLocation()}
+                      style={({ pressed }) => [
+                        styles.locationButton,
+                        (pressed || isLoadingLocation) &&
+                        styles.locationButtonMuted,
+                      ]}
+                    >
+                      {isLoadingLocation ? (
+                        <ActivityIndicator color="#FFFFFF" size="small" />
+                      ) : (
+                        <>
+                          <Ionicons
+                            name="location-outline"
+                            size={19}
+                            color="#FFFFFF"
+                          />
+                          <Text style={styles.locationButtonText}>
+                            {location ? "Perbarui Lokasi" : "Ambil Lokasi"}
+                          </Text>
+                        </>
+                      )}
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.accordionCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => toggleSection("baterai")}
+                  style={styles.accordionHeader}
+                >
+                  <View style={styles.accordionLeft}>
+                    <View style={styles.accordionIconBox}>
+                      <Ionicons
+                        name="battery-half-outline"
+                        size={20}
+                        color="#2563EB"
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.accordionTitle}>Status Baterai</Text>
+                      <Text style={styles.accordionSubtitle}>
+                        Persentase dan status pengisian daya
+                      </Text>
+                    </View>
+                  </View>
+                  <Ionicons
+                    name={
+                      openSection === "baterai"
+                        ? "chevron-down"
+                        : "chevron-forward"
+                    }
+                    size={20}
+                    color="#64748B"
+                  />
+                </Pressable>
+
+                {openSection === "baterai" && (
+                  <View style={styles.accordionBody}>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Level Baterai</Text>
+                      <Text style={styles.value}>{batteryLevelLabel}</Text>
+                    </View>
+                    <View style={[styles.infoItem, styles.infoItemLast]}>
+                      <Text style={styles.label}>Status Pengisian</Text>
+                      <Text style={styles.value}>{batteryStateLabel}</Text>
+                    </View>
+                  </View>
+                )}
               </View>
             </View>
 
@@ -289,6 +515,23 @@ export default function ProfilScreen() {
               <Text accessibilityRole="alert" style={styles.errorText}>
                 {authError}
               </Text>
+            )}
+
+            {isAdmin && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push("/admin")}
+                style={[styles.locationButton, { marginTop: 18 }]}
+              >
+                <Ionicons
+                  name="shield-checkmark-outline"
+                  size={20}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.locationButtonText}>
+                  Panel Admin
+                </Text>
+              </Pressable>
             )}
 
             <Pressable
@@ -316,13 +559,11 @@ export default function ProfilScreen() {
         <View style={styles.bottomNav}>
           <Pressable style={styles.navItem} onPress={handleBeranda}>
             <Ionicons name="home-outline" size={24} color="#64748B" />
-
             <Text style={styles.navText}>Beranda</Text>
           </Pressable>
 
           <View style={styles.navItem}>
             <Ionicons name="person" size={24} color="#2563EB" />
-
             <Text style={styles.navActive}>Profil</Text>
           </View>
         </View>
@@ -337,7 +578,6 @@ const styles = StyleSheet.create({
     backgroundColor: isWeb ? "#F1F5F9" : "#FFFFFF",
     alignItems: "center",
   },
-
   container: {
     flex: 1,
     width: "100%",
@@ -345,7 +585,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     overflow: "hidden",
   },
-
   header: {
     height: 68,
     width: "100%",
@@ -357,7 +596,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "#CBD5E1",
   },
-
   backButton: {
     width: 42,
     height: 42,
@@ -368,150 +606,176 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#CBD5E1",
   },
-
   headerTitle: {
     fontSize: 18,
     fontWeight: "bold",
     color: "#172033",
   },
-
   headerSpace: {
     width: 42,
   },
-
   scrollContent: {
     width: "100%",
     paddingBottom: 100,
   },
-
   content: {
     width: "100%",
-    maxWidth: 1200,
+    maxWidth: 1000,
     alignSelf: "center",
     paddingHorizontal: isWeb ? 40 : 16,
-    paddingTop: isWeb ? 35 : 22,
+    paddingTop: isWeb ? 30 : 20,
   },
-
-  headerContent: {
-    marginBottom: 20,
-  },
-
-  pageTitle: {
-    fontSize: isWeb ? 28 : 22,
-    fontWeight: "bold",
-    color: "#172033",
-  },
-
-  subtitle: {
-    fontSize: 13,
-    color: "#64748B",
-    marginTop: 4,
-  },
-
   profileCard: {
     width: "100%",
     backgroundColor: "#2563EB",
     borderRadius: 20,
-    paddingVertical: isWeb ? 35 : 25,
+    paddingVertical: isWeb ? 32 : 24,
     paddingHorizontal: 18,
     alignItems: "center",
     marginBottom: 18,
   },
-
   profileIcon: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
+    width: 78,
+    height: 78,
+    borderRadius: 39,
     backgroundColor: "#EFF6FF",
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 11,
+    marginBottom: 12,
   },
-
   name: {
-    fontSize: isWeb ? 25 : 21,
+    fontSize: isWeb ? 24 : 20,
     fontWeight: "bold",
     color: "#FFFFFF",
     textAlign: "center",
   },
-
-  nim: {
+  emailSubtitle: {
     fontSize: 13,
     color: "#DBEAFE",
     marginTop: 4,
   },
-
-  infoCard: {
+  badgeRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 12,
+  },
+  profileBadge: {
+    backgroundColor: "rgba(255,255,255,0.2)",
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 20,
+  },
+  profileBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  sectionList: {
+    gap: 12,
+  },
+  accordionCard: {
     width: "100%",
     backgroundColor: "#F8FAFC",
-    borderRadius: 18,
-    padding: isWeb ? 25 : 18,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: "#CBD5E1",
+    overflow: "hidden",
   },
-
-  cardTitle: {
-    fontSize: isWeb ? 22 : 18,
-    fontWeight: "bold",
+  accordionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+  },
+  accordionLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    flex: 1,
+  },
+  accordionIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: "#EFF6FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  accordionTitle: {
+    fontSize: 15,
+    fontWeight: "700",
     color: "#172033",
-    marginBottom: 6,
   },
-
+  accordionSubtitle: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  accordionBody: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    borderTopWidth: 1,
+    borderTopColor: "#E2E8F0",
+    backgroundColor: "#FFFFFF",
+  },
   locationDescription: {
     color: "#64748B",
     fontSize: 12,
     lineHeight: 18,
-    marginBottom: 4,
+    marginTop: 12,
   },
-
   infoItem: {
     borderBottomWidth: 1,
     borderBottomColor: "#E2E8F0",
-    paddingVertical: 14,
+    paddingVertical: 12,
   },
-
+  infoItemLast: {
+    borderBottomWidth: 0,
+    paddingBottom: 4,
+  },
   label: {
     fontSize: 11,
     color: "#64748B",
     marginBottom: 4,
   },
-
   value: {
     fontSize: 14,
     fontWeight: "600",
     color: "#172033",
   },
-
+  orderStatusLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#2563EB",
+    marginTop: 2,
+  },
   errorText: {
-    marginTop: 14,
+    marginTop: 12,
     color: "#B91C1C",
     fontSize: 13,
   },
-
   locationButton: {
     minHeight: 44,
     marginTop: 14,
-    borderRadius: 10,
+    borderRadius: 12,
     backgroundColor: "#2563EB",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
-
   locationButtonMuted: {
     opacity: 0.7,
   },
-
   locationButtonText: {
     color: "#FFFFFF",
     fontSize: 14,
     fontWeight: "700",
   },
-
   signOutButton: {
     height: 48,
-    marginTop: 20,
+    marginTop: 14,
     borderRadius: 12,
     backgroundColor: "#DC2626",
     flexDirection: "row",
@@ -519,22 +783,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
   },
-
   signOutButtonMuted: {
     opacity: 0.7,
   },
-
   signOutText: {
     color: "#FFFFFF",
     fontSize: 15,
     fontWeight: "700",
   },
-
   bottomNav: {
     position: "absolute",
     bottom: 0,
     width: "100%",
-    maxWidth: isWeb ? 1540 : 1540,
+    maxWidth: 1540,
     height: 76,
     backgroundColor: "#FFFFFF",
     borderTopWidth: 1,
@@ -545,21 +806,18 @@ const styles = StyleSheet.create({
     gap: isWeb ? 160 : 72,
     alignSelf: "center",
   },
-
   navItem: {
     width: 90,
     height: 55,
     alignItems: "center",
     justifyContent: "center",
   },
-
   navActive: {
     fontSize: 11,
     fontWeight: "bold",
     color: "#2563EB",
     marginTop: 3,
   },
-
   navText: {
     fontSize: 11,
     color: "#64748B",

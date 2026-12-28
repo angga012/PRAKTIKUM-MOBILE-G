@@ -1,4 +1,5 @@
-import type { Session } from "@supabase/supabase-js";
+import type { Session, User } from "@supabase/supabase-js";
+import * as SecureStore from "expo-secure-store";
 import {
   createContext,
   useContext,
@@ -6,21 +7,40 @@ import {
   useState,
   type PropsWithChildren,
 } from "react";
+import { Platform } from "react-native";
 
 import { supabase } from "@/lib/supabase";
+
+export type UserRole = "admin" | "user";
+
+export type SignUpProfile = {
+  name: string;
+  status: string;
+  campus?: string;
+};
 
 type AuthAction = "signIn" | "signUp" | "signOut" | null;
 
 type AuthContextValue = {
   session: Session | null;
+  role: UserRole;
+  isAdmin: boolean;
   isLoading: boolean;
   action: AuthAction;
   error: string | null;
   clearError: () => void;
   signIn: (email: string, password: string) => Promise<string | null>;
-  signUp: (email: string, password: string) => Promise<string | null>;
+  signUp: (
+    email: string,
+    password: string,
+    profile: SignUpProfile,
+  ) => Promise<string | null>;
   signOut: () => Promise<string | null>;
 };
+
+const ADMIN_EMAIL = "admin@sewaalat.com";
+const ADMIN_PASS = "admin123";
+const ADMIN_SESSION_KEY = "local_admin_session_v1";
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -28,6 +48,79 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
     : "Terjadi kesalahan autentikasi.";
+}
+
+function createLocalAdminSession(): Session {
+  const user: User = {
+    id: "local-admin-001",
+    aud: "authenticated",
+    role: "authenticated",
+    email: ADMIN_EMAIL,
+    app_metadata: { provider: "email", role: "admin" },
+    user_metadata: {
+      role: "admin",
+      name: "Administrator",
+      status: "Admin",
+      campus: "-",
+    },
+    created_at: new Date().toISOString(),
+  };
+
+  return {
+    access_token: "local-admin-token",
+    refresh_token: "local-admin-refresh",
+    expires_in: 3600 * 24 * 30,
+    token_type: "bearer",
+    user,
+  };
+}
+
+async function getStoredAdminSession(): Promise<Session | null> {
+  try {
+    const raw =
+      Platform.OS === "web"
+        ? typeof localStorage !== "undefined"
+          ? localStorage.getItem(ADMIN_SESSION_KEY)
+          : null
+        : await SecureStore.getItemAsync(ADMIN_SESSION_KEY);
+    return raw === "1" ? createLocalAdminSession() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function setStoredAdminSession(active: boolean): Promise<void> {
+  try {
+    if (Platform.OS === "web") {
+      if (typeof localStorage !== "undefined") {
+        if (active) {
+          localStorage.setItem(ADMIN_SESSION_KEY, "1");
+        } else {
+          localStorage.removeItem(ADMIN_SESSION_KEY);
+        }
+      }
+      return;
+    }
+
+    if (active) {
+      await SecureStore.setItemAsync(ADMIN_SESSION_KEY, "1");
+    } else {
+      await SecureStore.deleteItemAsync(ADMIN_SESSION_KEY);
+    }
+  } catch {
+    // Abaikan kegagalan storage agar alur auth tetap berjalan
+  }
+}
+
+function resolveUserRole(session: Session | null): UserRole {
+  if (!session) return "user";
+  const email = session.user.email?.toLowerCase();
+  const appRole = session.user.app_metadata?.role;
+  const userRole = session.user.user_metadata?.role;
+  if (email === ADMIN_EMAIL || appRole === "admin" || userRole === "admin") {
+    return "admin";
+  }
+  return "user";
 }
 
 export function AuthProvider({ children }: PropsWithChildren) {
@@ -42,18 +135,25 @@ export function AuthProvider({ children }: PropsWithChildren) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (isMounted) {
+      if (!isMounted) return;
+      if (nextSession) {
         setSession(nextSession);
         setIsLoading(false);
+      } else {
+        void getStoredAdminSession().then((adminSession) => {
+          if (isMounted) {
+            setSession(adminSession);
+            setIsLoading(false);
+          }
+        });
       }
     });
 
-    void supabase.auth
-      .getSession()
-      .then(({ data, error: sessionError }) => {
+    void Promise.all([supabase.auth.getSession(), getStoredAdminSession()])
+      .then(([{ data, error: sessionError }, adminSession]) => {
         if (!isMounted) return;
         if (sessionError) throw sessionError;
-        setSession(data.session);
+        setSession(data.session ?? adminSession);
         setIsLoading(false);
       })
       .catch((sessionError: unknown) => {
@@ -68,19 +168,38 @@ export function AuthProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
-  async function runAuthAction(
-    name: Exclude<AuthAction, null>,
-    request: () => Promise<{ error: { message: string } | null }>,
+  async function handleSignIn(
+    email: string,
+    password: string,
   ): Promise<string | null> {
-    setAction(name);
+    setAction("signIn");
     setError(null);
 
     try {
-      const { error: requestError } = await request();
+      const normalized = email.trim().toLowerCase();
+
+      if (normalized === ADMIN_EMAIL) {
+        if (password !== ADMIN_PASS) {
+          const msg = "Kata sandi admin salah.";
+          setError(msg);
+          return msg;
+        }
+        await setStoredAdminSession(true);
+        setSession(createLocalAdminSession());
+        return null;
+      }
+
+      const { error: requestError } = await supabase.auth.signInWithPassword({
+        email: normalized,
+        password,
+      });
+
       if (requestError) {
         setError(requestError.message);
         return requestError.message;
       }
+
+      await setStoredAdminSession(false);
       return null;
     } catch (requestError: unknown) {
       const message = getErrorMessage(requestError);
@@ -94,14 +213,29 @@ export function AuthProvider({ children }: PropsWithChildren) {
   async function handleSignUp(
     email: string,
     password: string,
+    profile: SignUpProfile,
   ): Promise<string | null> {
     setAction("signUp");
     setError(null);
 
     try {
+      if (email.trim().toLowerCase() === ADMIN_EMAIL) {
+        const msg =
+          "Akun admin tidak perlu mendaftar. Silakan langsung masuk di halaman Login.";
+        setError(msg);
+        return msg;
+      }
+
       const { data, error: requestError } = await supabase.auth.signUp({
         email,
         password,
+        options: {
+          data: {
+            name: profile.name.trim(),
+            status: profile.status.trim(),
+            campus: profile.campus?.trim() || "",
+          },
+        },
       });
 
       if (requestError) {
@@ -124,18 +258,42 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
   }
 
+  async function handleSignOut(): Promise<string | null> {
+    setAction("signOut");
+    setError(null);
+
+    try {
+      await setStoredAdminSession(false);
+      const { error: requestError } = await supabase.auth.signOut();
+      setSession(null);
+
+      if (requestError) {
+        setError(requestError.message);
+        return requestError.message;
+      }
+      return null;
+    } catch (requestError: unknown) {
+      const message = getErrorMessage(requestError);
+      setError(message);
+      return message;
+    } finally {
+      setAction(null);
+    }
+  }
+
+  const role = resolveUserRole(session);
+
   const value: AuthContextValue = {
     session,
+    role,
+    isAdmin: role === "admin",
     isLoading,
     action,
     error,
     clearError: () => setError(null),
-    signIn: (email, password) =>
-      runAuthAction("signIn", () =>
-        supabase.auth.signInWithPassword({ email, password }),
-      ),
+    signIn: handleSignIn,
     signUp: handleSignUp,
-    signOut: () => runAuthAction("signOut", () => supabase.auth.signOut()),
+    signOut: handleSignOut,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
