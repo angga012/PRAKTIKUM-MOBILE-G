@@ -39,8 +39,10 @@ export default function PesananScreen() {
   );
 
   const userEmail = session?.user.email ?? "-";
+  const userId = session?.user.id;
   const myOrders = pesananList.filter(
-    (order) => order.penyewaEmail === userEmail,
+    (order) =>
+      (userId && order.userId === userId) || order.penyewaEmail === userEmail,
   );
 
   const topPadding = isWeb ? 28 : Math.max(insets.top + 12, 24);

@@ -15,6 +15,18 @@ import { supabase } from "@/lib/supabase";
 import type { Alat } from "@/Types/alat";
 
 const ALAT_STORAGE_KEY = "katalog_alat_v1";
+const ALAT_BROADCAST_CHANNEL = "sewa_alat_katalog_sync";
+
+function broadcastAlatSync() {
+  if (Platform.OS !== "web" || typeof BroadcastChannel === "undefined") return;
+  try {
+    const bc = new BroadcastChannel(ALAT_BROADCAST_CHANNEL);
+    bc.postMessage({ ts: Date.now() });
+    bc.close();
+  } catch {
+    // Abaikan jika BroadcastChannel tidak didukung
+  }
+}
 
 type AlatInput = Omit<Alat, "id">;
 
@@ -175,6 +187,14 @@ export function AlatProvider({ children }: PropsWithChildren) {
       }
     };
 
+    let bc: BroadcastChannel | null = null;
+    if (Platform.OS === "web" && typeof BroadcastChannel !== "undefined") {
+      bc = new BroadcastChannel(ALAT_BROADCAST_CHANNEL);
+      bc.onmessage = () => {
+        void refreshAlat();
+      };
+    }
+
     if (Platform.OS === "web" && typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibility);
     }
@@ -182,6 +202,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     return () => {
       void supabase.removeChannel(channel);
       appStateSub.remove();
+      bc?.close();
       if (Platform.OS === "web" && typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
@@ -214,6 +235,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
       created,
       ...alatList.filter((item) => item.id !== created.id),
     ]);
+    broadcastAlatSync();
   }
 
   async function updateAlat(id: number, input: AlatInput) {
@@ -242,6 +264,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     await persistCache(
       alatList.map((item) => (item.id === id ? updated : item)),
     );
+    broadcastAlatSync();
   }
 
   async function deleteAlat(id: number) {
@@ -255,6 +278,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     }
 
     await persistCache(alatList.filter((item) => item.id !== id));
+    broadcastAlatSync();
   }
 
   async function resetAlat() {
@@ -268,6 +292,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     }
 
     await persistCache([]);
+    broadcastAlatSync();
   }
 
   return (

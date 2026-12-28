@@ -3,8 +3,10 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import { AlatProvider } from "@/contexts/AlatContext";
 import { AuthProvider, useAuth } from "@/contexts/AuthContexts";
+import { ChatProvider } from "@/contexts/ChatContext";
 import { FavoritesProvider } from "@/contexts/FavoritesContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
+import { ReviewProvider } from "@/contexts/ReviewContext";
 import { SewaProvider } from "@/contexts/SewaContext";
 
 function RootNavigator() {
@@ -51,15 +53,19 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <AlatProvider>
-        <SewaProvider>
-          <NotificationProvider>
-            <FavoritesProvider>
-              <RootNavigator />
-            </FavoritesProvider>
-          </NotificationProvider>
-        </SewaProvider>
-      </AlatProvider>
+      <NotificationProvider>
+        <AlatProvider>
+          <SewaProvider>
+            <ReviewProvider>
+              <ChatProvider>
+                <FavoritesProvider>
+                  <RootNavigator />
+                </FavoritesProvider>
+              </ChatProvider>
+            </ReviewProvider>
+          </SewaProvider>
+        </AlatProvider>
+      </NotificationProvider>
     </AuthProvider>
   );
 }

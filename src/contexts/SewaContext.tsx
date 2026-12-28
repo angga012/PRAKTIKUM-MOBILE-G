@@ -4,16 +4,19 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type PropsWithChildren,
 } from "react";
 import { AppState, Platform } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
+import { useNotifications } from "@/contexts/NotificationContext";
 import { supabase } from "@/lib/supabase";
 
 const PESANAN_STORAGE_KEY = "pesanan_sewa_v1";
 const QRIS_STORAGE_KEY = "qris_image_v1";
+const SEWA_BROADCAST_CHANNEL = "sewa_alat_pesanan_sync";
 
 export type StatusSewa =
   | "Menunggu Verifikasi"
@@ -23,6 +26,7 @@ export type StatusSewa =
 
 export type PesananSewa = {
   id: number;
+  userId?: string | null;
   alatId: number | null;
   alatNama: string;
   alatGambar: string;
@@ -52,7 +56,10 @@ type PesananRow = {
   created_at: string;
 };
 
-type CreatePesananInput = Omit<PesananSewa, "id" | "status" | "createdAt">;
+type CreatePesananInput = Omit<
+  PesananSewa,
+  "id" | "userId" | "status" | "createdAt"
+>;
 
 type SewaContextValue = {
   qrisImage: string | null;
@@ -69,6 +76,7 @@ const SewaContext = createContext<SewaContextValue | null>(null);
 function mapRowToPesanan(row: PesananRow): PesananSewa {
   return {
     id: row.id,
+    userId: row.user_id,
     alatId: row.alat_id,
     alatNama: row.alat_nama,
     alatGambar: row.alat_gambar,
@@ -117,6 +125,17 @@ async function writeStorage(key: string, value: string | null): Promise<void> {
   }
 }
 
+function broadcastSewaSync() {
+  if (Platform.OS !== "web" || typeof BroadcastChannel === "undefined") return;
+  try {
+    const bc = new BroadcastChannel(SEWA_BROADCAST_CHANNEL);
+    bc.postMessage({ ts: Date.now() });
+    bc.close();
+  } catch {
+    // Abaikan jika BroadcastChannel tidak tersedia
+  }
+}
+
 function formatSupabaseError(error: unknown, fallback: string): Error {
   if (error instanceof Error && error.message) {
     return new Error(error.message);
@@ -133,14 +152,70 @@ function formatSupabaseError(error: unknown, fallback: string): Error {
 }
 
 export function SewaProvider({ children }: PropsWithChildren) {
-  const { session } = useAuth();
+  const { isAdmin, session } = useAuth();
+  const { pushInAppNotification } = useNotifications();
   const [qrisImage, setQrisImageState] = useState<string | null>(null);
   const [pesananList, setPesananList] = useState<PesananSewa[]>([]);
 
+  const prevOrdersRef = useRef<PesananSewa[]>([]);
+  const hasLoadedRemoteRef = useRef(false);
+
   const persistPesanan = useCallback(async (next: PesananSewa[]) => {
+    prevOrdersRef.current = next;
     setPesananList(next);
     await writeStorage(PESANAN_STORAGE_KEY, JSON.stringify(next));
   }, []);
+
+  const notifyOrderChanges = useCallback(
+    (nextOrders: PesananSewa[]) => {
+      if (!hasLoadedRemoteRef.current || !session) return;
+      const prevMap = new Map(prevOrdersRef.current.map((o) => [o.id, o]));
+      const currentEmail = session.user.email?.toLowerCase() ?? "";
+      const currentUid = session.user.id;
+
+      for (const next of nextOrders) {
+        const prev = prevMap.get(next.id);
+        if (!prev && isAdmin && next.status === "Menunggu Verifikasi") {
+          void pushInAppNotification({
+            type: "rent",
+            title: "Pesanan Sewa Baru",
+            body: `${next.penyewaNama} mengajukan sewa ${next.alatNama} (${next.jumlah} unit, ${next.hari} hari).`,
+            route: "/admin?tab=pesanan",
+          });
+        } else if (
+          !isAdmin &&
+          prev &&
+          prev.status !== next.status &&
+          (next.userId === currentUid ||
+            next.penyewaEmail.toLowerCase() === currentEmail)
+        ) {
+          const title =
+            next.status === "Disewa"
+              ? "Sewa Disetujui"
+              : next.status === "Ditolak"
+                ? "Sewa Ditolak"
+                : next.status === "Selesai"
+                  ? "Sewa Selesai"
+                  : "Status Sewa Diperbarui";
+          const body =
+            next.status === "Disewa"
+              ? `Penyewaan ${next.alatNama} (${next.jumlah} unit, ${next.hari} hari) telah disetujui Admin.`
+              : next.status === "Ditolak"
+                ? `Pengajuan sewa ${next.alatNama} ditolak oleh Admin.`
+                : next.status === "Selesai"
+                  ? `Penyewaan ${next.alatNama} telah ditandai selesai.`
+                  : `Status pesanan ${next.alatNama} kini ${next.status}.`;
+          void pushInAppNotification({
+            type: "rent",
+            title,
+            body,
+            route: "/pesanan",
+          });
+        }
+      }
+    },
+    [isAdmin, pushInAppNotification, session],
+  );
 
   const refreshSewa = useCallback(async () => {
     try {
@@ -168,12 +243,14 @@ export function SewaProvider({ children }: PropsWithChildren) {
 
       if (!pesananRes.error && Array.isArray(pesananRes.data)) {
         const mapped = (pesananRes.data as PesananRow[]).map(mapRowToPesanan);
+        notifyOrderChanges(mapped);
         await persistPesanan(mapped);
+        hasLoadedRemoteRef.current = true;
       }
     } catch {
       // Gunakan cache lokal jika server belum terjangkau
     }
-  }, [persistPesanan, session]);
+  }, [notifyOrderChanges, persistPesanan, session]);
 
   useEffect(() => {
     let isMounted = true;
@@ -183,11 +260,13 @@ export function SewaProvider({ children }: PropsWithChildren) {
     ]).then(([storedQris, storedPesanan]) => {
       if (!isMounted) return;
       if (storedQris) setQrisImageState(storedQris);
-      if (storedPesanan) {
+      if (storedPesanan && session) {
         try {
           const parsed: unknown = JSON.parse(storedPesanan);
           if (Array.isArray(parsed)) {
-            setPesananList(parsed as PesananSewa[]);
+            const loaded = parsed as PesananSewa[];
+            prevOrdersRef.current = loaded;
+            setPesananList(loaded);
           }
         } catch {
           // Abaikan JSON rusak
@@ -197,11 +276,17 @@ export function SewaProvider({ children }: PropsWithChildren) {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [session]);
 
   useEffect(() => {
+    hasLoadedRemoteRef.current = false;
+    if (!session) {
+      prevOrdersRef.current = [];
+      setPesananList([]);
+      return;
+    }
     void refreshSewa();
-  }, [refreshSewa, session?.user.id]);
+  }, [refreshSewa, session]);
 
   useEffect(() => {
     const channel = supabase
@@ -228,9 +313,34 @@ export function SewaProvider({ children }: PropsWithChildren) {
       }
     });
 
+    let bc: BroadcastChannel | null = null;
+    if (Platform.OS === "web" && typeof BroadcastChannel !== "undefined") {
+      bc = new BroadcastChannel(SEWA_BROADCAST_CHANNEL);
+      bc.onmessage = () => {
+        void refreshSewa();
+      };
+    }
+
+    const handleVisibility = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        void refreshSewa();
+      }
+    };
+
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibility);
+    }
+
     return () => {
       void supabase.removeChannel(channel);
       appStateSub.remove();
+      bc?.close();
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibility);
+      }
     };
   }, [refreshSewa]);
 
@@ -250,6 +360,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
 
     setQrisImageState(uri);
     await writeStorage(QRIS_STORAGE_KEY, uri);
+    broadcastSewaSync();
   }
 
   async function createPesanan(
@@ -292,6 +403,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
       created,
       ...pesananList.filter((item) => item.id !== created.id),
     ]);
+    broadcastSewaSync();
     return created;
   }
 
@@ -316,6 +428,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
     await persistPesanan(
       pesananList.map((item) => (item.id === id ? updated : item)),
     );
+    broadcastSewaSync();
   }
 
   async function clearPesanan() {

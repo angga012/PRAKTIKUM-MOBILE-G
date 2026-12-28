@@ -22,11 +22,12 @@ import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
 import { useFavorites } from "../contexts/FavoritesContext";
 import { useNotifications } from "../contexts/NotificationContext";
+import { getToolTargetKey, useReviews } from "../contexts/ReviewContext";
 import { getApiTools, mapApiToolToAlat } from "../Data/api";
 import { styles } from "../Styles/styles";
 import type { ApiTool } from "../Types/api";
 
-type SortOption = "default" | "priceAsc" | "priceDesc" | "stockDesc";
+type SortOption = "default" | "priceAsc" | "priceDesc" | "stockDesc" | "ratingDesc";
 
 const DEFAULT_CATEGORIES = [
   "Semua",
@@ -68,11 +69,13 @@ export default function HomeScreen() {
   const { isAlatLiked, toggleAlatLike, isApiToolLiked, toggleApiToolLike } =
     useFavorites();
   const { unreadCount } = useNotifications();
+  const { getAverageRating, refreshReviews } = useReviews();
 
   useFocusEffect(
     useCallback(() => {
       void refreshAlat();
-    }, [refreshAlat]),
+      void refreshReviews();
+    }, [refreshAlat, refreshReviews]),
   );
 
   const rawUserName =
@@ -94,6 +97,7 @@ export default function HomeScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Semua");
   const [sortOption, setSortOption] = useState<SortOption>("default");
+  const [minRatingFilter, setMinRatingFilter] = useState<number>(0);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
 
@@ -115,12 +119,16 @@ export default function HomeScreen() {
       const matchCategory =
         selectedCategory === "Semua" || item.kategori === selectedCategory;
       const matchStock = !onlyAvailable || item.stok > 0;
+      const { average } = getAverageRating(getToolTargetKey(item.id, false));
+      const matchRating =
+        minRatingFilter === 0 ||
+        (minRatingFilter === 5 ? average >= 5 : average >= minRatingFilter);
       const matchQuery =
         !q ||
         item.nama.toLowerCase().includes(q) ||
         item.kategori.toLowerCase().includes(q) ||
         item.deskripsi.toLowerCase().includes(q);
-      return matchCategory && matchStock && matchQuery;
+      return matchCategory && matchStock && matchRating && matchQuery;
     });
 
     if (sortOption === "priceAsc") {
@@ -132,8 +140,23 @@ export default function HomeScreen() {
     if (sortOption === "stockDesc") {
       return [...list].sort((a, b) => b.stok - a.stok);
     }
+    if (sortOption === "ratingDesc") {
+      return [...list].sort(
+        (a, b) =>
+          getAverageRating(getToolTargetKey(b.id, false)).average -
+          getAverageRating(getToolTargetKey(a.id, false)).average,
+      );
+    }
     return list;
-  }, [alatList, onlyAvailable, searchQuery, selectedCategory, sortOption]);
+  }, [
+    alatList,
+    getAverageRating,
+    minRatingFilter,
+    onlyAvailable,
+    searchQuery,
+    selectedCategory,
+    sortOption,
+  ]);
 
   const filteredApiAlat = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -143,12 +166,16 @@ export default function HomeScreen() {
         const matchCategory =
           selectedCategory === "Semua" || alat.kategori === selectedCategory;
         const matchStock = !onlyAvailable || alat.stok > 0;
+        const { average } = getAverageRating(getToolTargetKey(alat.id, true));
+        const matchRating =
+          minRatingFilter === 0 ||
+          (minRatingFilter === 5 ? average >= 5 : average >= minRatingFilter);
         const matchQuery =
           !q ||
           alat.nama.toLowerCase().includes(q) ||
           alat.kategori.toLowerCase().includes(q) ||
           alat.deskripsi.toLowerCase().includes(q);
-        return matchCategory && matchStock && matchQuery;
+        return matchCategory && matchStock && matchRating && matchQuery;
       });
 
     if (sortOption === "priceAsc") {
@@ -160,14 +187,30 @@ export default function HomeScreen() {
     if (sortOption === "stockDesc") {
       return [...mapped].sort((a, b) => b.alat.stok - a.alat.stok);
     }
+    if (sortOption === "ratingDesc") {
+      return [...mapped].sort(
+        (a, b) =>
+          getAverageRating(getToolTargetKey(b.alat.id, true)).average -
+          getAverageRating(getToolTargetKey(a.alat.id, true)).average,
+      );
+    }
     return mapped;
-  }, [alatApi, onlyAvailable, searchQuery, selectedCategory, sortOption]);
+  }, [
+    alatApi,
+    getAverageRating,
+    minRatingFilter,
+    onlyAvailable,
+    searchQuery,
+    selectedCategory,
+    sortOption,
+  ]);
 
   const totalDisplayedCount = filteredAlat.length + filteredApiAlat.length;
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
     selectedCategory !== "Semua" ||
     sortOption !== "default" ||
+    minRatingFilter > 0 ||
     onlyAvailable;
 
   useEffect(() => {
@@ -236,6 +279,7 @@ export default function HomeScreen() {
     setSearchQuery("");
     setSelectedCategory("Semua");
     setSortOption("default");
+    setMinRatingFilter(0);
     setOnlyAvailable(false);
   };
 
@@ -355,7 +399,9 @@ export default function HomeScreen() {
               onPress={() => setFilterModalVisible(true)}
               style={({ pressed }) => [
                 homeStyles.filterButton,
-                (sortOption !== "default" || onlyAvailable) &&
+                (sortOption !== "default" ||
+                  minRatingFilter > 0 ||
+                  onlyAvailable) &&
                   homeStyles.filterButtonActive,
                 pressed && homeStyles.buttonPressed,
               ]}
@@ -364,7 +410,9 @@ export default function HomeScreen() {
                 name="options-outline"
                 size={19}
                 color={
-                  sortOption !== "default" || onlyAvailable
+                  sortOption !== "default" ||
+                  minRatingFilter > 0 ||
+                  onlyAvailable
                     ? "#FFFFFF"
                     : "#18181B"
                 }
@@ -545,6 +593,7 @@ export default function HomeScreen() {
                 { key: "priceAsc" as const, label: "Harga Terendah" },
                 { key: "priceDesc" as const, label: "Harga Tertinggi" },
                 { key: "stockDesc" as const, label: "Stok Terbanyak" },
+                { key: "ratingDesc" as const, label: "Rating Tertinggi" },
               ].map((option) => {
                 const active = sortOption === option.key;
                 return (
@@ -563,6 +612,39 @@ export default function HomeScreen() {
                       ]}
                     >
                       {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={homeStyles.modalSectionLabel}>Filter Bintang</Text>
+            <View style={homeStyles.sortOptions}>
+              {[
+                { value: 0, label: "Semua" },
+                { value: 5, label: "5 ★" },
+                { value: 4, label: "4+ ★" },
+                { value: 3, label: "3+ ★" },
+                { value: 2, label: "2+ ★" },
+                { value: 1, label: "1+ ★" },
+              ].map((starOpt) => {
+                const active = minRatingFilter === starOpt.value;
+                return (
+                  <Pressable
+                    key={starOpt.value}
+                    onPress={() => setMinRatingFilter(starOpt.value)}
+                    style={[
+                      homeStyles.sortChip,
+                      active && homeStyles.sortChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        homeStyles.sortChipText,
+                        active && homeStyles.sortChipTextActive,
+                      ]}
+                    >
+                      {starOpt.label}
                     </Text>
                   </Pressable>
                 );

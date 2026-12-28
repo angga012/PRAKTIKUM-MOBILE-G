@@ -1,7 +1,8 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Modal,
@@ -13,13 +14,11 @@ import {
   TextInput,
   View,
 } from "react-native";
-
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FloatingBottomNav from "@/components/FloatingBottomNav";
 import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
-import { useNotifications } from "@/contexts/NotificationContext";
 import {
   useSewa,
   type PesananSewa,
@@ -35,6 +34,29 @@ const KATEGORI_LIST = [
   "Peralatan Kerja",
   "Alat Berat Ringan",
 ];
+const ORDER_STATUS_FILTERS: ("Semua" | StatusSewa)[] = [
+  "Semua",
+  "Menunggu Verifikasi",
+  "Disewa",
+  "Selesai",
+  "Ditolak",
+];
+
+function getStatusBadgeColors(status: StatusSewa): {
+  bg: string;
+  text: string;
+} {
+  if (status === "Disewa") {
+    return { bg: "#ECFDF5", text: "#15803D" };
+  }
+  if (status === "Selesai") {
+    return { bg: "#F4F4F5", text: "#18181B" };
+  }
+  if (status === "Ditolak") {
+    return { bg: "#FEF2F2", text: "#B91C1C" };
+  }
+  return { bg: "#FEF3C7", text: "#92400E" };
+}
 
 export default function AdminScreen() {
   const insets = useSafeAreaInsets();
@@ -42,9 +64,13 @@ export default function AdminScreen() {
   const { isAdmin } = useAuth();
   const { alatList, refreshAlat, addAlat, updateAlat, deleteAlat, resetAlat } =
     useAlat();
-  const { pushInAppNotification } = useNotifications();
-  const { qrisImage, setQrisImage, pesananList, refreshSewa, updateStatusPesanan } =
-    useSewa();
+  const {
+    qrisImage,
+    setQrisImage,
+    pesananList,
+    refreshSewa,
+    updateStatusPesanan,
+  } = useSewa();
 
   useFocusEffect(
     useCallback(() => {
@@ -62,14 +88,20 @@ export default function AdminScreen() {
       setActiveTab(tab);
     }
   }, [tab]);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKategori, setSelectedKategori] = useState("Semua");
+  const [selectedOrderFilter, setSelectedOrderFilter] = useState<
+    "Semua" | StatusSewa
+  >("Semua");
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [updatingOrderId, setUpdatingOrderId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // State form menu Posting Barang untuk disewa
+  // State form Posting Barang
   const [postNama, setPostNama] = useState("");
   const [postKategori, setPostKategori] = useState("Peralatan Listrik");
   const [postHargaSewa, setPostHargaSewa] = useState("");
@@ -80,6 +112,7 @@ export default function AdminScreen() {
   const [postError, setPostError] = useState<string | null>(null);
   const [isPosting, setIsPosting] = useState(false);
 
+  // State modal Edit Alat
   const [nama, setNama] = useState("");
   const [kategori, setKategori] = useState("Peralatan Listrik");
   const [hargaSewa, setHargaSewa] = useState("");
@@ -93,50 +126,66 @@ export default function AdminScreen() {
     if (!feedback) return;
     const timer = setTimeout(() => {
       setFeedback(null);
-    }, 3000);
+    }, 3200);
     return () => clearTimeout(timer);
   }, [feedback]);
+
+  const categories = useMemo(() => {
+    const extra = alatList
+      .map((item) => item.kategori.trim())
+      .filter((cat) => cat.length > 0 && !KATEGORI_LIST.includes(cat));
+    return [...KATEGORI_LIST, ...Array.from(new Set(extra))];
+  }, [alatList]);
+
+  const filteredAlat = useMemo(
+    () =>
+      alatList.filter((item) => {
+        const matchCategory =
+          selectedKategori === "Semua" || item.kategori === selectedKategori;
+        const q = searchQuery.trim().toLowerCase();
+        const matchSearch =
+          !q ||
+          item.nama.toLowerCase().includes(q) ||
+          item.kategori.toLowerCase().includes(q);
+        return matchCategory && matchSearch;
+      }),
+    [alatList, searchQuery, selectedKategori],
+  );
+
+  const pendingOrdersCount = useMemo(
+    () =>
+      pesananList.filter((order) => order.status === "Menunggu Verifikasi")
+        .length,
+    [pesananList],
+  );
+
+  const filteredOrders = useMemo(() => {
+    if (selectedOrderFilter === "Semua") return pesananList;
+    return pesananList.filter((o) => o.status === selectedOrderFilter);
+  }, [pesananList, selectedOrderFilter]);
 
   if (!isAdmin) {
     return (
       <View style={styles.deniedContainer}>
-        <Ionicons name="lock-closed-outline" size={48} color="#DC2626" />
+        <StatusBar style="dark" />
+        <View style={styles.deniedIconCircle}>
+          <Ionicons name="lock-closed-outline" size={34} color="#DC2626" />
+        </View>
         <Text style={styles.deniedTitle}>Akses Ditolak</Text>
         <Text style={styles.deniedSubtitle}>
           Halaman ini hanya dapat diakses oleh akun Admin.
         </Text>
         <Pressable
           onPress={() => router.replace("/")}
-          style={styles.primaryButton}
+          style={({ pressed }) => [
+            styles.primaryPillBtn,
+            pressed && styles.pressed,
+          ]}
         >
-          <Text style={styles.primaryButtonText}>Kembali ke Beranda</Text>
+          <Text style={styles.primaryPillBtnText}>Kembali ke Beranda</Text>
         </Pressable>
       </View>
     );
-  }
-
-  const filteredAlat = alatList.filter((item) => {
-    const matchCategory =
-      selectedKategori === "Semua" || item.kategori === selectedKategori;
-    const q = searchQuery.trim().toLowerCase();
-    const matchSearch =
-      !q ||
-      item.nama.toLowerCase().includes(q) ||
-      item.kategori.toLowerCase().includes(q);
-    return matchCategory && matchSearch;
-  });
-
-  function openAddModal() {
-    setEditingId(null);
-    setNama("");
-    setKategori("");
-    setHargaSewa("");
-    setStok("");
-    setDeskripsi("");
-    setGambar("");
-    setGambarName("");
-    setFormError(null);
-    setModalVisible(true);
   }
 
   function openEditModal(item: Alat) {
@@ -217,7 +266,7 @@ export default function AdminScreen() {
 
       resetPostForm();
       setActiveTab("katalog");
-      setFeedback(`Barang "${cleanNama}" berhasil diposting ke database!`);
+      setFeedback(`Barang "${cleanNama}" berhasil diposting ke katalog!`);
     } catch (error: unknown) {
       setPostError(
         error instanceof Error ? error.message : "Gagal memposting barang.",
@@ -252,19 +301,11 @@ export default function AdminScreen() {
   }
 
   async function handleOrderStatus(order: PesananSewa, nextStatus: StatusSewa) {
+    if (updatingOrderId !== null) return;
+    setUpdatingOrderId(order.id);
     try {
       await updateStatusPesanan(order.id, nextStatus);
       await refreshAlat();
-
-      if (nextStatus === "Disewa") {
-        void pushInAppNotification({
-          type: "rent",
-          title: "Sewa Disetujui",
-          body: `Penyewaan ${order.alatNama} (${order.jumlah} unit, ${order.hari} hari) telah disetujui.`,
-          route: "/pesanan",
-        });
-      }
-
       setFeedback(`Pesanan ${order.alatNama} diubah menjadi "${nextStatus}".`);
     } catch (error: unknown) {
       setFeedback(
@@ -272,6 +313,8 @@ export default function AdminScreen() {
           ? error.message
           : "Gagal memperbarui status pesanan.",
       );
+    } finally {
+      setUpdatingOrderId(null);
     }
   }
 
@@ -351,9 +394,37 @@ export default function AdminScreen() {
   }
 
   async function handleReset() {
+    if (isWeb && !confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+
+    if (!isWeb) {
+      Alert.alert(
+        "Kosongkan Katalog",
+        "Yakin ingin menghapus semua alat dari katalog?",
+        [
+          { text: "Batal", style: "cancel" },
+          {
+            text: "Kosongkan",
+            style: "destructive",
+            onPress: () => {
+              void performReset();
+            },
+          },
+        ],
+      );
+      return;
+    }
+
+    await performReset();
+  }
+
+  async function performReset() {
     try {
       await resetAlat();
       setConfirmDeleteId(null);
+      setConfirmReset(false);
       setFeedback("Semua data alat berhasil dikosongkan.");
     } catch (error: unknown) {
       setFeedback(
@@ -365,64 +436,101 @@ export default function AdminScreen() {
   }
 
   const isKonfirmasiView = activeTab === "pesanan";
-  const topPadding = isWeb ? 28 : Math.max(insets.top + 12, 24);
+  const headerTopPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
+  const bottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
+
+  const handleKembali = () => {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace("/");
+  };
 
   return (
     <View style={styles.outerContainer}>
+      <StatusBar style="dark" />
       <View style={styles.container}>
+        <View style={[styles.headerBar, { paddingTop: headerTopPadding }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Kembali"
+            onPress={handleKembali}
+            style={({ pressed }) => [
+              styles.circleIconBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="arrow-back" size={20} color="#111827" />
+          </Pressable>
+
+          <Text style={styles.headerBarTitle}>
+            {isKonfirmasiView ? "Konfirmasi Pesanan" : "Posting Barang"}
+          </Text>
+
+          <View style={styles.headerSpacer} />
+        </View>
+
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingTop: 12, paddingBottom: bottomPadding },
+          ]}
         >
-          <View style={[styles.content, { paddingTop: topPadding }]}>
-            {isKonfirmasiView ? (
-              <View style={styles.konfirmasiHeader}>
-                <Text style={styles.konfirmasiEyebrow}>Verifikasi & QRIS</Text>
-                <Text style={styles.konfirmasiTitle}>Konfirmasi Pesanan</Text>
+          <View pointerEvents="none" style={styles.topBackdrop} />
+
+          <View style={styles.content}>
+            {!isKonfirmasiView && (
+              <View style={styles.segmentedPillWrap}>
+                <Pressable
+                  onPress={() => setActiveTab("katalog")}
+                  style={({ pressed }) => [
+                    styles.segmentedPillBtn,
+                    activeTab === "katalog" && styles.segmentedPillBtnActive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="grid-outline"
+                    size={16}
+                    color={activeTab === "katalog" ? "#FFFFFF" : "#52525B"}
+                  />
+                  <Text
+                    style={[
+                      styles.segmentedPillText,
+                      activeTab === "katalog" &&
+                        styles.segmentedPillTextActive,
+                    ]}
+                  >
+                    Katalog ({alatList.length})
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => setActiveTab("posting")}
+                  style={({ pressed }) => [
+                    styles.segmentedPillBtn,
+                    activeTab === "posting" && styles.segmentedPillBtnActive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="add-circle-outline"
+                    size={16}
+                    color={activeTab === "posting" ? "#FFFFFF" : "#52525B"}
+                  />
+                  <Text
+                    style={[
+                      styles.segmentedPillText,
+                      activeTab === "posting" &&
+                        styles.segmentedPillTextActive,
+                    ]}
+                  >
+                    Posting Barang
+                  </Text>
+                </Pressable>
               </View>
-            ) : (
-              <>
-                <View style={styles.konfirmasiHeader}>
-                  <Text style={styles.konfirmasiEyebrow}>Kelola Katalog</Text>
-                  <Text style={styles.konfirmasiTitle}>Posting Barang</Text>
-                </View>
-
-                <View style={styles.tabRow}>
-                  <Pressable
-                    onPress={() => setActiveTab("katalog")}
-                    style={[
-                      styles.tabBtn,
-                      activeTab === "katalog" && styles.tabBtnActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.tabBtnText,
-                        activeTab === "katalog" && styles.tabBtnTextActive,
-                      ]}
-                    >
-                      Katalog ({alatList.length})
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => setActiveTab("posting")}
-                    style={[
-                      styles.tabBtn,
-                      activeTab === "posting" && styles.tabBtnActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.tabBtnText,
-                        activeTab === "posting" && styles.tabBtnTextActive,
-                      ]}
-                    >
-                      Posting Barang
-                    </Text>
-                  </Pressable>
-                </View>
-              </>
             )}
 
             {feedback && (
@@ -440,22 +548,21 @@ export default function AdminScreen() {
             )}
 
             {activeTab === "posting" ? (
-              <View style={styles.postCard}>
-                <View style={styles.postHeader}>
-                  <View style={styles.postIconBox}>
+              <View style={styles.surfaceCard}>
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.cardIconCircle}>
                     <Ionicons
                       name="pricetag-outline"
                       size={20}
                       color="#18181B"
                     />
                   </View>
-                  <View style={styles.postHeaderText}>
-                    <Text style={styles.sectionTitle}>
+                  <View style={styles.cardHeaderText}>
+                    <Text style={styles.cardTitle}>
                       Posting Barang untuk Disewa
                     </Text>
-                    <Text style={styles.qrisSub}>
-                      Barang yang diposting akan langsung muncul di Beranda
-                      pengguna.
+                    <Text style={styles.cardSub}>
+                      Barang yang diposting langsung tampil di Beranda pengguna.
                     </Text>
                   </View>
                 </View>
@@ -465,12 +572,12 @@ export default function AdminScreen() {
                   value={postNama}
                   onChangeText={setPostNama}
                   placeholder="Contoh: Mesin Bor Bosch GSB 550"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#9CA3AF"
                   style={styles.input}
                 />
 
                 <Text style={styles.inputLabel}>Kategori Barang *</Text>
-                <View style={styles.postCategoryRow}>
+                <View style={styles.chipWrapRow}>
                   {KATEGORI_LIST.filter((kat) => kat !== "Semua").map(
                     (kat) => {
                       const selected = postKategori === kat;
@@ -478,15 +585,16 @@ export default function AdminScreen() {
                         <Pressable
                           key={kat}
                           onPress={() => setPostKategori(kat)}
-                          style={[
-                            styles.filterChip,
-                            selected && styles.filterChipActive,
+                          style={({ pressed }) => [
+                            styles.pillChip,
+                            selected && styles.pillChipActive,
+                            pressed && styles.pressed,
                           ]}
                         >
                           <Text
                             style={[
-                              styles.filterChipText,
-                              selected && styles.filterChipTextActive,
+                              styles.pillChipText,
+                              selected && styles.pillChipTextActive,
                             ]}
                           >
                             {kat}
@@ -500,8 +608,8 @@ export default function AdminScreen() {
                   value={postKategori}
                   onChangeText={setPostKategori}
                   placeholder="Atau ketik kategori lainnya..."
-                  placeholderTextColor="#94A3B8"
-                  style={[styles.input, { marginTop: 8 }]}
+                  placeholderTextColor="#9CA3AF"
+                  style={[styles.input, { marginTop: 10 }]}
                 />
 
                 <View style={styles.rowTwo}>
@@ -514,7 +622,7 @@ export default function AdminScreen() {
                       onChangeText={setPostHargaSewa}
                       keyboardType="numeric"
                       placeholder="50000"
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor="#9CA3AF"
                       style={styles.input}
                     />
                   </View>
@@ -526,7 +634,7 @@ export default function AdminScreen() {
                       onChangeText={setPostStok}
                       keyboardType="numeric"
                       placeholder="5"
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor="#9CA3AF"
                       style={styles.input}
                     />
                   </View>
@@ -545,7 +653,7 @@ export default function AdminScreen() {
                       <Ionicons
                         name="image-outline"
                         size={26}
-                        color="#64748B"
+                        color="#71717A"
                       />
                     </View>
                   )}
@@ -558,14 +666,17 @@ export default function AdminScreen() {
                     <View style={styles.uploadActions}>
                       <Pressable
                         onPress={() => void handlePickPostImage()}
-                        style={styles.uploadBtn}
+                        style={({ pressed }) => [
+                          styles.uploadPillBtn,
+                          pressed && styles.pressed,
+                        ]}
                       >
                         <Ionicons
                           name="cloud-upload-outline"
                           size={15}
                           color="#18181B"
                         />
-                        <Text style={styles.uploadBtnText}>
+                        <Text style={styles.uploadPillBtnText}>
                           {postGambar ? "Ganti Foto" : "Pilih Foto"}
                         </Text>
                       </Pressable>
@@ -575,7 +686,10 @@ export default function AdminScreen() {
                             setPostGambar("");
                             setPostGambarName("");
                           }}
-                          style={styles.clearUploadBtn}
+                          style={({ pressed }) => [
+                            styles.clearUploadPillBtn,
+                            pressed && styles.pressed,
+                          ]}
                         >
                           <Text style={styles.clearUploadText}>Hapus</Text>
                         </Pressable>
@@ -594,7 +708,7 @@ export default function AdminScreen() {
                     if (!text) setPostGambarName("");
                   }}
                   placeholder="https://..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#9CA3AF"
                   autoCapitalize="none"
                   autoCorrect={false}
                   style={styles.input}
@@ -607,7 +721,7 @@ export default function AdminScreen() {
                   multiline
                   numberOfLines={3}
                   placeholder="Jelaskan kondisi, spesifikasi, dan kelengkapan barang..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#9CA3AF"
                   style={[styles.input, styles.textArea]}
                 />
 
@@ -616,22 +730,28 @@ export default function AdminScreen() {
                 <View style={styles.postActions}>
                   <Pressable
                     onPress={resetPostForm}
-                    style={styles.postResetBtn}
+                    style={({ pressed }) => [
+                      styles.secondaryPillBtn,
+                      pressed && styles.pressed,
+                    ]}
                   >
-                    <Text style={styles.resetButtonText}>Reset</Text>
+                    <Text style={styles.secondaryPillBtnText}>Reset</Text>
                   </Pressable>
 
                   <Pressable
                     disabled={isPosting}
                     onPress={() => void handlePostBarang()}
-                    style={[styles.postSubmitBtn, isPosting && styles.muted]}
+                    style={({ pressed }) => [
+                      styles.primaryPillBtnFlex,
+                      (isPosting || pressed) && styles.pressed,
+                    ]}
                   >
                     <Ionicons
                       name="checkmark-circle-outline"
                       size={18}
                       color="#FFFFFF"
                     />
-                    <Text style={styles.primaryButtonText}>
+                    <Text style={styles.primaryPillBtnText}>
                       {isPosting ? "Memposting..." : "Posting Barang"}
                     </Text>
                   </Pressable>
@@ -639,180 +759,265 @@ export default function AdminScreen() {
               </View>
             ) : activeTab === "katalog" ? (
               <>
-            <View style={styles.actionRow}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setActiveTab("posting")}
-                style={({ pressed }) => [
-                  styles.addButton,
-                  pressed && styles.muted,
-                ]}
-              >
-                <Ionicons name="add-circle-outline" size={20} color="#FFFFFF" />
-                <Text style={styles.addButtonText}>Posting Barang</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void handleReset()}
-                style={({ pressed }) => [
-                  styles.resetButton,
-                  pressed && styles.muted,
-                ]}
-              >
-                <Ionicons name="trash-bin-outline" size={18} color="#18181B" />
-                <Text style={styles.resetButtonText}>Hapus</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.searchWrap}>
-              <Ionicons name="search-outline" size={18} color="#64748B" />
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Cari nama alat atau kategori..."
-                placeholderTextColor="#94A3B8"
-                style={styles.searchInput}
-              />
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.filterRow}
-            >
-              {KATEGORI_LIST.map((kat) => {
-                const active = selectedKategori === kat;
-                return (
-                  <Pressable
-                    key={kat}
-                    onPress={() => setSelectedKategori(kat)}
-                    style={[
-                      styles.filterChip,
-                      active && styles.filterChipActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.filterChipText,
-                        active && styles.filterChipTextActive,
-                      ]}
+                <View style={styles.searchBar}>
+                  <Ionicons name="search-outline" size={20} color="#27272A" />
+                  <TextInput
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    placeholder="Cari nama alat atau kategori..."
+                    placeholderTextColor="#71717A"
+                    style={styles.searchInput}
+                  />
+                  {searchQuery.length > 0 && (
+                    <Pressable
+                      onPress={() => setSearchQuery("")}
+                      style={styles.clearSearchBtn}
                     >
-                      {kat}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+                      <Ionicons
+                        name="close-circle"
+                        size={18}
+                        color="#71717A"
+                      />
+                    </Pressable>
+                  )}
+                </View>
 
-            <View style={styles.listHeader}>
-              <Text style={styles.sectionTitle}>Daftar Inventaris Alat</Text>
-              <Text style={styles.countText}>{filteredAlat.length} item</Text>
-            </View>
-
-            {filteredAlat.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Ionicons name="albums-outline" size={32} color="#94A3B8" />
-                <Text style={styles.emptyText}>
-                  Tidak ada alat yang cocok dengan pencarian.
-                </Text>
-              </View>
-            ) : (
-              filteredAlat.map((item) => (
-                <View key={item.id} style={styles.itemCard}>
-                  <View style={styles.itemTop}>
-                    <Image
-                      source={{ uri: item.gambar }}
-                      style={styles.itemImage}
-                      contentFit="cover"
-                    />
-                    <View style={styles.itemInfo}>
-                      <View style={styles.categoryBadge}>
-                        <Text style={styles.categoryText}>
-                          {item.kategori}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.filterRow}
+                >
+                  {categories.map((kat) => {
+                    const active = selectedKategori === kat;
+                    return (
+                      <Pressable
+                        key={kat}
+                        onPress={() => setSelectedKategori(kat)}
+                        style={({ pressed }) => [
+                          styles.filterPillChip,
+                          active && styles.filterPillChipActive,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.filterPillText,
+                            active && styles.filterPillTextActive,
+                          ]}
+                        >
+                          {kat}
                         </Text>
-                      </View>
-                      <Text style={styles.itemName}>{item.nama}</Text>
-                      <Text style={styles.itemPrice}>
-                        Rp {item.hargaSewa.toLocaleString("id-ID")} / hari
-                      </Text>
-                      <Text style={styles.itemStock}>
-                        Stok tersedia: {item.stok} unit
-                      </Text>
-                    </View>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <View style={styles.listHeader}>
+                  <View>
+                    <Text style={styles.sectionTitle}>Daftar Inventaris</Text>
+                    <Text style={styles.countText}>
+                      {filteredAlat.length} item
+                    </Text>
                   </View>
 
-                  <Text numberOfLines={2} style={styles.itemDesc}>
-                    {item.deskripsi}
-                  </Text>
-
-                  {confirmDeleteId === item.id ? (
-                    <View style={styles.confirmRow}>
-                      <Text style={styles.confirmText}>
-                        Hapus "{item.nama}"?
-                      </Text>
-                      <View style={styles.confirmActions}>
+                  {alatList.length > 0 &&
+                    (confirmReset ? (
+                      <View style={styles.confirmInlineRow}>
                         <Pressable
-                          onPress={() => setConfirmDeleteId(null)}
+                          onPress={() => setConfirmReset(false)}
                           style={styles.cancelSmallBtn}
                         >
                           <Text style={styles.cancelSmallText}>Batal</Text>
                         </Pressable>
                         <Pressable
-                          onPress={() => {
-                            void deleteAlat(item.id).then(() => {
-                              setConfirmDeleteId(null);
-                              setFeedback(`Alat "${item.nama}" telah dihapus.`);
-                            });
-                          }}
+                          onPress={() => void performReset()}
                           style={styles.confirmDeleteBtn}
                         >
-                          <Text style={styles.confirmDeleteText}>Ya, Hapus</Text>
+                          <Text style={styles.confirmDeleteText}>
+                            Ya, Hapus
+                          </Text>
                         </Pressable>
                       </View>
-                    </View>
-                  ) : (
-                    <View style={styles.itemActions}>
+                    ) : (
                       <Pressable
-                        onPress={() => openEditModal(item)}
-                        style={styles.editBtn}
-                      >
-                        <Ionicons
-                          name="create-outline"
-                          size={16}
-                          color="#18181B"
-                        />
-                        <Text style={styles.editBtnText}>Edit</Text>
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => requestDelete(item)}
-                        style={styles.deleteBtn}
+                        accessibilityRole="button"
+                        onPress={() => void handleReset()}
+                        style={({ pressed }) => [
+                          styles.clearButton,
+                          pressed && styles.pressed,
+                        ]}
                       >
                         <Ionicons
                           name="trash-outline"
-                          size={16}
-                          color="#DC2626"
+                          size={15}
+                          color="#18181B"
                         />
-                        <Text style={styles.deleteBtnText}>Hapus</Text>
+                        <Text style={styles.clearButtonText}>Kosongkan</Text>
                       </Pressable>
-                    </View>
-                  )}
+                    ))}
                 </View>
-              ))
-            )}
+
+                {filteredAlat.length === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <View style={styles.emptyIconCircle}>
+                      <Ionicons
+                        name="albums-outline"
+                        size={30}
+                        color="#18181B"
+                      />
+                    </View>
+                    <Text style={styles.emptyTitle}>Katalog masih kosong</Text>
+                    <Text style={styles.emptySubtitle}>
+                      {searchQuery.trim()
+                        ? "Tidak ada alat yang cocok dengan pencarian."
+                        : "Tekan Posting Barang untuk menambahkan alat sewa baru."}
+                    </Text>
+                  </View>
+                ) : (
+                  filteredAlat.map((item) => (
+                    <View key={item.id} style={styles.itemCard}>
+                      <View style={styles.itemTop}>
+                        <Image
+                          source={{ uri: item.gambar }}
+                          style={styles.itemImage}
+                          contentFit="cover"
+                        />
+                        <View style={styles.itemInfo}>
+                          <View style={styles.categoryBadge}>
+                            <Text style={styles.categoryText}>
+                              {item.kategori}
+                            </Text>
+                          </View>
+                          <Text numberOfLines={1} style={styles.itemName}>
+                            {item.nama}
+                          </Text>
+                          <Text style={styles.itemPrice}>
+                            Rp {item.hargaSewa.toLocaleString("id-ID")} / hari
+                          </Text>
+                          <Text style={styles.itemStock}>
+                            Stok tersedia: {item.stok} unit
+                          </Text>
+                        </View>
+                      </View>
+
+                      <Text numberOfLines={2} style={styles.itemDesc}>
+                        {item.deskripsi}
+                      </Text>
+
+                      <View style={styles.cardDivider} />
+
+                      {confirmDeleteId === item.id ? (
+                        <View style={styles.confirmRow}>
+                          <Text style={styles.confirmText}>
+                            Hapus "{item.nama}"?
+                          </Text>
+                          <View style={styles.confirmActions}>
+                            <Pressable
+                              onPress={() => setConfirmDeleteId(null)}
+                              style={styles.cancelSmallBtn}
+                            >
+                              <Text style={styles.cancelSmallText}>Batal</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                void deleteAlat(item.id).then(() => {
+                                  setConfirmDeleteId(null);
+                                  setFeedback(
+                                    `Alat "${item.nama}" telah dihapus.`,
+                                  );
+                                });
+                              }}
+                              style={styles.confirmDeleteBtn}
+                            >
+                              <Text style={styles.confirmDeleteText}>
+                                Ya, Hapus
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      ) : (
+                        <View style={styles.itemActions}>
+                          <Pressable
+                            onPress={() =>
+                              router.push({
+                                pathname: "/detail",
+                                params: {
+                                  id: String(item.id),
+                                  tab: "reviews",
+                                },
+                              })
+                            }
+                            style={({ pressed }) => [
+                              styles.pillActionNeutral,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <Ionicons
+                              name="chatbubble-outline"
+                              size={15}
+                              color="#18181B"
+                            />
+                            <Text style={styles.pillActionNeutralText}>
+                              Ulasan
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() => openEditModal(item)}
+                            style={({ pressed }) => [
+                              styles.pillActionNeutral,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <Ionicons
+                              name="create-outline"
+                              size={15}
+                              color="#18181B"
+                            />
+                            <Text style={styles.pillActionNeutralText}>
+                              Edit
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() => requestDelete(item)}
+                            style={({ pressed }) => [
+                              styles.pillActionDanger,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <Ionicons
+                              name="trash-outline"
+                              size={15}
+                              color="#B91C1C"
+                            />
+                            <Text style={styles.pillActionDangerText}>
+                              Hapus
+                            </Text>
+                          </Pressable>
+                        </View>
+                      )}
+                    </View>
+                  ))
+                )}
               </>
             ) : (
               <View style={styles.ordersSection}>
-                <View style={styles.qrisAdminCard}>
-                  <View style={styles.qrisHeaderRow}>
-                    <View style={styles.qrisHeaderText}>
-                      <Text style={styles.sectionTitle}>
+                <View style={styles.surfaceCard}>
+                  <View style={styles.cardHeaderRow}>
+                    <View style={styles.cardIconCircle}>
+                      <Ionicons
+                        name="qr-code-outline"
+                        size={20}
+                        color="#18181B"
+                      />
+                    </View>
+                    <View style={styles.cardHeaderText}>
+                      <Text style={styles.cardTitle}>
                         Foto QRIS Pembayaran
                       </Text>
-                      <Text style={styles.qrisSub}>
-                        Foto ini ditampilkan ke penyewa saat melakukan sewa
-                        alat.
+                      <Text style={styles.cardSub}>
+                        Ditampilkan ke penyewa saat mengajukan sewa alat.
                       </Text>
                     </View>
                   </View>
@@ -827,26 +1032,29 @@ export default function AdminScreen() {
                     <View style={styles.qrisPlaceholder}>
                       <Ionicons
                         name="qr-code-outline"
-                        size={36}
-                        color="#64748B"
+                        size={34}
+                        color="#71717A"
                       />
-                      <Text style={styles.emptyText}>
+                      <Text style={styles.emptySubtitle}>
                         Belum ada foto QRIS diunggah.
                       </Text>
                     </View>
                   )}
 
-                  <View style={styles.actionRow}>
+                  <View style={styles.qrisActionsRow}>
                     <Pressable
                       onPress={() => void handlePickQris()}
-                      style={styles.addButton}
+                      style={({ pressed }) => [
+                        styles.primaryPillBtnFlex,
+                        pressed && styles.pressed,
+                      ]}
                     >
                       <Ionicons
                         name="cloud-upload-outline"
                         size={18}
                         color="#FFFFFF"
                       />
-                      <Text style={styles.addButtonText}>
+                      <Text style={styles.primaryPillBtnText}>
                         {qrisImage ? "Ganti Foto QRIS" : "Upload Foto QRIS"}
                       </Text>
                     </Pressable>
@@ -856,122 +1064,214 @@ export default function AdminScreen() {
                           void setQrisImage(null);
                           setFeedback("Foto QRIS dihapus.");
                         }}
-                        style={styles.resetButton}
+                        style={({ pressed }) => [
+                          styles.pillActionDangerFixed,
+                          pressed && styles.pressed,
+                        ]}
                       >
-                        <Text style={styles.resetButtonText}>Hapus</Text>
+                        <Text style={styles.pillActionDangerText}>Hapus</Text>
                       </Pressable>
                     )}
                   </View>
                 </View>
 
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.filterRow}
+                >
+                  {ORDER_STATUS_FILTERS.map((statusFilter) => {
+                    const active = selectedOrderFilter === statusFilter;
+                    const count =
+                      statusFilter === "Semua"
+                        ? pesananList.length
+                        : pesananList.filter((o) => o.status === statusFilter)
+                            .length;
+                    return (
+                      <Pressable
+                        key={statusFilter}
+                        onPress={() => setSelectedOrderFilter(statusFilter)}
+                        style={({ pressed }) => [
+                          styles.filterPillChip,
+                          active && styles.filterPillChipActive,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.filterPillText,
+                            active && styles.filterPillTextActive,
+                          ]}
+                        >
+                          {statusFilter} ({count})
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
                 <View style={styles.listHeader}>
                   <Text style={styles.sectionTitle}>Pesanan Sewa Masuk</Text>
                   <Text style={styles.countText}>
-                    {pesananList.length} pesanan
+                    {filteredOrders.length} pesanan
                   </Text>
                 </View>
 
-                {pesananList.length === 0 ? (
-                  <View style={styles.emptyBox}>
-                    <Ionicons
-                      name="receipt-outline"
-                      size={32}
-                      color="#94A3B8"
-                    />
-                    <Text style={styles.emptyText}>
-                      Belum ada pengajuan sewa dari penyewa.
+                {filteredOrders.length === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <View style={styles.emptyIconCircle}>
+                      <Ionicons
+                        name="receipt-outline"
+                        size={30}
+                        color="#18181B"
+                      />
+                    </View>
+                    <Text style={styles.emptyTitle}>
+                      {selectedOrderFilter === "Semua"
+                        ? "Belum ada pengajuan sewa"
+                        : `Tidak ada pesanan "${selectedOrderFilter}"`}
+                    </Text>
+                    <Text style={styles.emptySubtitle}>
+                      Pengajuan sewa baru dari pengguna akan muncul di sini
+                      secara real-time.
                     </Text>
                   </View>
                 ) : (
-                  pesananList.map((order) => (
-                    <View key={order.id} style={styles.itemCard}>
-                      <View style={styles.orderTopRow}>
-                        <View style={styles.orderTitleWrap}>
-                          <Text style={styles.itemName}>{order.alatNama}</Text>
-                          <Text style={styles.orderMeta}>
-                            Penyewa: {order.penyewaNama} ({order.penyewaEmail})
-                          </Text>
-                          <Text style={styles.orderMeta}>
-                            {order.jumlah} unit × {order.hari} hari •{" "}
-                            {order.createdAt}
-                          </Text>
-                        </View>
-                        <View style={styles.orderStatusBadge}>
-                          <Text style={styles.orderStatusText}>
-                            {order.status}
-                          </Text>
-                        </View>
-                      </View>
+                  filteredOrders.map((order) => {
+                    const badge = getStatusBadgeColors(order.status);
+                    const isUpdating = updatingOrderId === order.id;
 
-                      <Text style={styles.itemPrice}>
-                        Total Bayar: Rp{" "}
-                        {order.totalHarga.toLocaleString("id-ID")}
-                      </Text>
-
-                      {order.buktiBayar && (
-                        <View style={styles.buktiWrap}>
-                          <Text style={styles.orderMeta}>
-                            Bukti Pembayaran:
-                          </Text>
+                    return (
+                      <View key={order.id} style={styles.orderCard}>
+                        <View style={styles.orderTopRow}>
                           <Image
-                            source={{ uri: order.buktiBayar }}
-                            style={styles.buktiImage}
-                            contentFit="contain"
+                            source={{ uri: order.alatGambar }}
+                            style={styles.orderImage}
+                            contentFit="cover"
                           />
+                          <View style={styles.orderMainInfo}>
+                            <Text numberOfLines={1} style={styles.orderTitle}>
+                              {order.alatNama}
+                            </Text>
+                            <Text numberOfLines={1} style={styles.orderMeta}>
+                              {order.penyewaNama} ({order.penyewaEmail})
+                            </Text>
+                            <Text style={styles.orderMeta}>
+                              {order.jumlah} unit × {order.hari} hari
+                            </Text>
+                            <Text style={styles.orderDate}>
+                              {order.createdAt}
+                            </Text>
+                          </View>
                         </View>
-                      )}
 
-                      {order.status === "Menunggu Verifikasi" && (
-                        <View style={styles.itemActions}>
+                        <View style={styles.cardDivider} />
+
+                        <View style={styles.orderBottomRow}>
+                          <View>
+                            <Text style={styles.totalLabel}>Total Bayar</Text>
+                            <Text style={styles.totalPrice}>
+                              Rp {order.totalHarga.toLocaleString("id-ID")}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.statusBadge,
+                              { backgroundColor: badge.bg },
+                            ]}
+                          >
+                            <Text
+                              style={[styles.statusText, { color: badge.text }]}
+                            >
+                              {order.status}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {order.buktiBayar && (
+                          <View style={styles.buktiWrap}>
+                            <Text style={styles.buktiLabel}>
+                              Bukti Pembayaran
+                            </Text>
+                            <Image
+                              source={{ uri: order.buktiBayar }}
+                              style={styles.buktiImage}
+                              contentFit="contain"
+                            />
+                          </View>
+                        )}
+
+                        {order.status === "Menunggu Verifikasi" && (
+                          <View style={styles.orderActionsRow}>
+                            <Pressable
+                              disabled={isUpdating}
+                              onPress={() =>
+                                void handleOrderStatus(order, "Disewa")
+                              }
+                              style={({ pressed }) => [
+                                styles.approvePillBtn,
+                                (isUpdating || pressed) && styles.pressed,
+                              ]}
+                            >
+                              <Ionicons
+                                name="checkmark-outline"
+                                size={16}
+                                color="#15803D"
+                              />
+                              <Text style={styles.approvePillText}>
+                                {isUpdating ? "Memproses..." : "Setujui"}
+                              </Text>
+                            </Pressable>
+
+                            <Pressable
+                              disabled={isUpdating}
+                              onPress={() =>
+                                void handleOrderStatus(order, "Ditolak")
+                              }
+                              style={({ pressed }) => [
+                                styles.pillActionDanger,
+                                (isUpdating || pressed) && styles.pressed,
+                              ]}
+                            >
+                              <Ionicons
+                                name="close-outline"
+                                size={16}
+                                color="#B91C1C"
+                              />
+                              <Text style={styles.pillActionDangerText}>
+                                Tolak
+                              </Text>
+                            </Pressable>
+                          </View>
+                        )}
+
+                        {order.status === "Disewa" && (
                           <Pressable
+                            disabled={isUpdating}
                             onPress={() =>
-                              void handleOrderStatus(order, "Disewa")
+                              void handleOrderStatus(order, "Selesai")
                             }
-                            style={styles.approveBtn}
+                            style={({ pressed }) => [
+                              styles.completePillBtn,
+                              (isUpdating || pressed) && styles.pressed,
+                            ]}
                           >
                             <Ionicons
-                              name="checkmark-outline"
-                              size={16}
-                              color="#065F46"
+                              name="checkmark-done-outline"
+                              size={17}
+                              color="#FFFFFF"
                             />
-                            <Text style={styles.approveBtnText}>Setujui</Text>
+                            <Text style={styles.primaryPillBtnText}>
+                              {isUpdating
+                                ? "Memproses..."
+                                : "Tandai Selesai (Kembalikan Stok)"}
+                            </Text>
                           </Pressable>
-
-                          <Pressable
-                            onPress={() =>
-                              void handleOrderStatus(order, "Ditolak")
-                            }
-                            style={styles.deleteBtn}
-                          >
-                            <Ionicons
-                              name="close-outline"
-                              size={16}
-                              color="#DC2626"
-                            />
-                            <Text style={styles.deleteBtnText}>Tolak</Text>
-                          </Pressable>
-                        </View>
-                      )}
-
-                      {order.status === "Disewa" && (
-                        <Pressable
-                          onPress={() =>
-                            void handleOrderStatus(order, "Selesai")
-                          }
-                          style={styles.editBtn}
-                        >
-                          <Ionicons
-                            name="checkmark-done-outline"
-                            size={16}
-                            color="#18181B"
-                          />
-                          <Text style={styles.editBtnText}>
-                            Tandai Selesai (Kembalikan Stok)
-                          </Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  ))
+                        )}
+                      </View>
+                    );
+                  })
                 )}
               </View>
             )}
@@ -991,7 +1291,7 @@ export default function AdminScreen() {
                   {editingId !== null ? "Edit Data Alat" : "Tambah Alat Baru"}
                 </Text>
                 <Pressable onPress={() => setModalVisible(false)}>
-                  <Ionicons name="close" size={24} color="#64748B" />
+                  <Ionicons name="close" size={24} color="#52525B" />
                 </Pressable>
               </View>
 
@@ -1045,7 +1345,7 @@ export default function AdminScreen() {
                       <Ionicons
                         name="image-outline"
                         size={26}
-                        color="#64748B"
+                        color="#71717A"
                       />
                     </View>
                   )}
@@ -1057,14 +1357,14 @@ export default function AdminScreen() {
                     <View style={styles.uploadActions}>
                       <Pressable
                         onPress={() => void handlePickImage()}
-                        style={styles.uploadBtn}
+                        style={styles.uploadPillBtn}
                       >
                         <Ionicons
                           name="cloud-upload-outline"
                           size={15}
                           color="#18181B"
                         />
-                        <Text style={styles.uploadBtnText}>
+                        <Text style={styles.uploadPillBtnText}>
                           {gambar ? "Ganti File" : "Pilih File"}
                         </Text>
                       </Pressable>
@@ -1074,7 +1374,7 @@ export default function AdminScreen() {
                             setGambar("");
                             setGambarName("");
                           }}
-                          style={styles.clearUploadBtn}
+                          style={styles.clearUploadPillBtn}
                         >
                           <Text style={styles.clearUploadText}>Hapus</Text>
                         </Pressable>
@@ -1096,9 +1396,12 @@ export default function AdminScreen() {
 
                 <Pressable
                   onPress={() => void handleSave()}
-                  style={styles.primaryButton}
+                  style={({ pressed }) => [
+                    styles.modalSaveBtn,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Text style={styles.primaryButtonText}>
+                  <Text style={styles.primaryPillBtnText}>
                     {editingId !== null ? "Simpan Perubahan" : "Simpan Alat"}
                   </Text>
                 </Pressable>
@@ -1106,9 +1409,10 @@ export default function AdminScreen() {
             </View>
           </View>
         </Modal>
+
         <FloatingBottomNav
           activeTab={
-            activeTab === "posting"
+            activeTab === "posting" || activeTab === "katalog"
               ? "posting"
               : activeTab === "pesanan"
                 ? "konfirmasi"
@@ -1123,193 +1427,99 @@ export default function AdminScreen() {
 const styles = StyleSheet.create({
   outerContainer: {
     flex: 1,
-    backgroundColor: isWeb ? "#F1F5F9" : "#FFFFFF",
+    backgroundColor: "#F7F5F4",
     alignItems: "center",
   },
   container: {
     flex: 1,
     width: "100%",
     maxWidth: isWeb ? 1600 : 900,
-    backgroundColor: "#FFFFFF",
-  },
-  header: {
-    height: 68,
-    paddingHorizontal: isWeb ? 40 : 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#CBD5E1",
-  },
-  iconButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: "#F8FAFC",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-  },
-  logoutIconButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: "#FEF2F2",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-  },
-  headerCenter: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#172033",
-  },
-  roleBadge: {
-    backgroundColor: "#F4F4F5",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  roleBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: "#18181B",
+    backgroundColor: "#F7F5F4",
+    alignSelf: "center",
+    overflow: "hidden",
   },
   scrollContent: {
-    paddingBottom: 112,
+    width: "100%",
+  },
+  topBackdrop: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 260,
+    backgroundImage:
+      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(24, 24, 27, 0.14) 0%, rgba(24, 24, 27, 0.06) 48%, rgba(247, 245, 244, 0) 88%)",
   },
   content: {
     width: "100%",
-    maxWidth: 1100,
+    maxWidth: isWeb ? 1450 : 900,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 40 : 16,
-    paddingTop: 20,
+    paddingHorizontal: isWeb ? 32 : 16,
     gap: 14,
   },
-  konfirmasiHeader: {
-    marginBottom: 4,
-  },
-  konfirmasiEyebrow: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: "#71717A",
-    marginBottom: 3,
-  },
-  konfirmasiTitle: {
-    fontSize: isWeb ? 26 : 23,
-    fontWeight: "800",
-    color: "#18181B",
-    letterSpacing: -0.4,
-  },
-  banner: {
-    backgroundColor: "#18181B",
-    borderRadius: 20,
-    padding: 20,
+  headerBar: {
+    paddingHorizontal: 18,
+    paddingBottom: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    backgroundColor: "#F7F5F4",
   },
-  bannerTextWrap: {
-    flex: 1,
-  },
-  bannerTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-    marginBottom: 4,
-  },
-  bannerSubtitle: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: "#E4E4E7",
-  },
-  bannerIconBox: {
-    width: 58,
-    height: 58,
-    borderRadius: 16,
-    backgroundColor: "rgba(255,255,255,0.18)",
-    alignItems: "center",
+  circleIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
     justifyContent: "center",
-  },
-  summaryRow: {
-    flexDirection: "row",
-    gap: 12,
-  },
-  summaryCard: {
-    flex: 1,
-    flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    backgroundColor: "#F8FAFC",
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
+    boxShadow: "0px 4px 12px rgba(17, 24, 39, 0.06)",
+    elevation: 2,
   },
-  summaryIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: "#F4F4F5",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  summaryNumber: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#172033",
-  },
-  summaryLabel: {
-    fontSize: 11,
-    color: "#64748B",
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  addButton: {
-    flex: 1,
-    height: 46,
-    borderRadius: 12,
-    backgroundColor: "#18181B",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  addButtonText: {
-    color: "#FFFFFF",
-    fontSize: 14,
+  headerBarTitle: {
+    fontSize: 17,
     fontWeight: "700",
+    color: "#111827",
   },
-  resetButton: {
-    height: 46,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    backgroundColor: "#F4F4F5",
-    borderWidth: 1,
-    borderColor: "#D4D4D8",
+  headerSpacer: {
+    width: 44,
+  },
+  segmentedPillWrap: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+    padding: 5,
+    borderRadius: 999,
     gap: 6,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 6px 16px rgba(24, 24, 27, 0.04)",
+    elevation: 1,
   },
-  resetButtonText: {
-    color: "#18181B",
+  segmentedPillBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  segmentedPillBtnActive: {
+    backgroundColor: "#18181B",
+    boxShadow: "0px 6px 14px rgba(24, 24, 27, 0.22)",
+    elevation: 3,
+  },
+  segmentedPillText: {
     fontSize: 13,
+    fontWeight: "600",
+    color: "#52525B",
+  },
+  segmentedPillTextActive: {
+    color: "#FFFFFF",
     fontWeight: "700",
   },
-  muted: {
-    opacity: 0.75,
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.98 }],
   },
   feedbackBox: {
     flexDirection: "row",
@@ -1318,8 +1528,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#ECFDF5",
     borderWidth: 1,
     borderColor: "#6EE7B7",
-    borderRadius: 12,
-    padding: 12,
+    borderRadius: 16,
+    padding: 13,
   },
   feedbackText: {
     flex: 1,
@@ -1327,258 +1537,62 @@ const styles = StyleSheet.create({
     color: "#065F46",
     fontWeight: "600",
   },
-  searchWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 44,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: "#172033",
-  },
-  filterRow: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-  },
-  filterChipActive: {
-    backgroundColor: "#F4F4F5",
-    borderColor: "#18181B",
-  },
-  filterChipText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#64748B",
-  },
-  filterChipTextActive: {
-    color: "#18181B",
-  },
-  listHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 4,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#172033",
-  },
-  countText: {
-    fontSize: 12,
-    color: "#64748B",
-    fontWeight: "600",
-  },
-  emptyBox: {
-    alignItems: "center",
-    padding: 28,
-    backgroundColor: "#F8FAFC",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    gap: 8,
-  },
-  emptyText: {
-    color: "#64748B",
-    fontSize: 13,
-  },
-  itemCard: {
-    backgroundColor: "#F8FAFC",
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    gap: 10,
-  },
-  itemTop: {
-    flexDirection: "row",
-    gap: 12,
-  },
-  itemImage: {
-    width: 78,
-    height: 78,
-    borderRadius: 12,
-    backgroundColor: "#E2E8F0",
-  },
-  itemInfo: {
-    flex: 1,
-    justifyContent: "center",
-  },
-  categoryBadge: {
-    alignSelf: "flex-start",
-    backgroundColor: "#F4F4F5",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 12,
-    marginBottom: 4,
-  },
-  categoryText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#18181B",
-  },
-  itemName: {
-    fontSize: 15,
-    fontWeight: "bold",
-    color: "#172033",
-  },
-  itemPrice: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#18181B",
-    marginTop: 2,
-  },
-  itemStock: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  itemDesc: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: "#475569",
-  },
-  itemActions: {
-    flexDirection: "row",
-    gap: 10,
-    borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
-    paddingTop: 10,
-  },
-  editBtn: {
-    flex: 1,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: "#F4F4F5",
-    borderWidth: 1,
-    borderColor: "#D4D4D8",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  editBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#18181B",
-  },
-  deleteBtn: {
-    flex: 1,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: "#FEF2F2",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  deleteBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#DC2626",
-  },
-  confirmRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderTopWidth: 1,
-    borderTopColor: "#FECACA",
-    paddingTop: 10,
-  },
-  confirmText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#B91C1C",
-  },
-  confirmActions: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  cancelSmallBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: "#E2E8F0",
-  },
-  cancelSmallText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#334155",
-  },
-  confirmDeleteBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: "#DC2626",
-  },
-  confirmDeleteText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.5)",
-    justifyContent: "center",
-    padding: 16,
-  },
-  modalCard: {
-    width: "100%",
-    maxWidth: 520,
-    maxHeight: "90%",
-    alignSelf: "center",
+  surfaceCard: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 20,
+    borderRadius: 24,
+    padding: 18,
     borderWidth: 1,
-    borderColor: "#CBD5E1",
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 10px 26px rgba(24, 24, 27, 0.05)",
+    elevation: 2,
   },
-  modalHeader: {
+  cardHeaderRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 14,
+    gap: 12,
+    marginBottom: 8,
   },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#172033",
+  cardIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: "#F4F4F5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cardHeaderText: {
+    flex: 1,
+  },
+  cardTitle: {
+    fontSize: 16.5,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  cardSub: {
+    fontSize: 12,
+    color: "#71717A",
+    marginTop: 2,
+    lineHeight: 17,
   },
   inputLabel: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#334155",
-    marginBottom: 4,
-    marginTop: 10,
+    fontWeight: "700",
+    color: "#27272A",
+    marginBottom: 6,
+    marginTop: 12,
   },
   input: {
-    backgroundColor: "#F8FAFC",
+    backgroundColor: "#F9F9FB",
     borderWidth: 1,
-    borderColor: "#CBD5E1",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     fontSize: 14,
-    color: "#172033",
+    color: "#18181B",
   },
   textArea: {
-    minHeight: 80,
+    minHeight: 86,
     textAlignVertical: "top",
   },
   rowTwo: {
@@ -1588,281 +1602,593 @@ const styles = StyleSheet.create({
   halfCol: {
     flex: 1,
   },
+  chipWrapRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 2,
+  },
+  pillChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+  },
+  pillChipActive: {
+    backgroundColor: "#18181B",
+  },
+  pillChipText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#27272A",
+  },
+  pillChipTextActive: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+  },
+  uploadBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "#F9F9FB",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    borderRadius: 16,
+    padding: 12,
+  },
+  uploadPreview: {
+    width: 64,
+    height: 64,
+    borderRadius: 12,
+    backgroundColor: "#F4F4F5",
+  },
+  uploadPlaceholder: {
+    width: 64,
+    height: 64,
+    borderRadius: 12,
+    backgroundColor: "#F4F4F5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  uploadInfo: {
+    flex: 1,
+    gap: 7,
+  },
+  uploadFileName: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#27272A",
+  },
+  uploadActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  uploadPillBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.1)",
+  },
+  uploadPillBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  clearUploadPillBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#FEF2F2",
+  },
+  clearUploadText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#B91C1C",
+  },
   errorText: {
     marginTop: 10,
     color: "#B91C1C",
     fontSize: 13,
     fontWeight: "600",
   },
-  primaryButton: {
-    height: 46,
-    marginTop: 16,
-    borderRadius: 12,
-    backgroundColor: "#18181B",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-  },
-  primaryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  deniedContainer: {
-    flex: 1,
-    backgroundColor: "#F8FAFC",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
-    gap: 10,
-  },
-  deniedTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#172033",
-  },
-  deniedSubtitle: {
-    fontSize: 14,
-    color: "#64748B",
-    textAlign: "center",
-  },
-  uploadBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    borderRadius: 12,
-    padding: 10,
-  },
-  uploadPreview: {
-    width: 60,
-    height: 60,
-    borderRadius: 10,
-    backgroundColor: "#E2E8F0",
-  },
-  uploadPlaceholder: {
-    width: 60,
-    height: 60,
-    borderRadius: 10,
-    backgroundColor: "#E2E8F0",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  uploadInfo: {
-    flex: 1,
-    gap: 6,
-  },
-  uploadFileName: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#334155",
-  },
-  uploadActions: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  uploadBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: "#F4F4F5",
-    borderWidth: 1,
-    borderColor: "#D4D4D8",
-  },
-  uploadBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#18181B",
-  },
-  clearUploadBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: "#FEF2F2",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-  },
-  clearUploadText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#DC2626",
-  },
-  tabRow: {
-    flexDirection: "row",
-    gap: 8,
-    backgroundColor: "#F1F5F9",
-    padding: 4,
-    borderRadius: 12,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: "center",
-  },
-  tabBtnActive: {
-    backgroundColor: "#FFFFFF",
-  },
-  tabBtnText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#64748B",
-  },
-  tabBtnTextActive: {
-    color: "#18181B",
-    fontWeight: "700",
-  },
-  ordersSection: {
-    gap: 14,
-  },
-  qrisAdminCard: {
-    backgroundColor: "#F8FAFC",
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    gap: 12,
-  },
-  qrisHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  qrisHeaderText: {
-    flex: 1,
-  },
-  qrisSub: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  qrisPreview: {
-    width: "100%",
-    height: 200,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-  },
-  qrisPlaceholder: {
-    height: 120,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  orderTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 10,
-  },
-  orderTitleWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  orderMeta: {
-    fontSize: 12,
-    color: "#475569",
-  },
-  orderStatusBadge: {
-    backgroundColor: "#F4F4F5",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  orderStatusText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#18181B",
-  },
-  buktiWrap: {
-    gap: 6,
-  },
-  buktiImage: {
-    width: "100%",
-    height: 140,
-    borderRadius: 10,
-    backgroundColor: "#FFFFFF",
-  },
-  approveBtn: {
-    flex: 1,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: "#ECFDF5",
-    borderWidth: 1,
-    borderColor: "#6EE7B7",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  approveBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#065F46",
-  },
-  postCard: {
-    backgroundColor: "#F8FAFC",
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-  },
-  postHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 8,
-  },
-  postIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  postHeaderText: {
-    flex: 1,
-  },
-  postCategoryRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginTop: 2,
-  },
   postActions: {
     flexDirection: "row",
     gap: 10,
     marginTop: 18,
   },
-  postResetBtn: {
+  primaryPillBtn: {
     height: 46,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#D4D4D8",
+    paddingHorizontal: 22,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
   },
-  postSubmitBtn: {
+  primaryPillBtnFlex: {
     flex: 1,
     height: 46,
-    borderRadius: 12,
+    borderRadius: 999,
     backgroundColor: "#18181B",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
+    boxShadow: "0px 8px 18px rgba(24, 24, 27, 0.18)",
+    elevation: 3,
+  },
+  primaryPillBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  secondaryPillBtn: {
+    height: 46,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryPillBtnText: {
+    color: "#18181B",
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  searchBar: {
+    height: 52,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.94)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.95)",
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    boxShadow: "0px 8px 22px rgba(24, 24, 27, 0.06)",
+    elevation: 2,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: "#18181B",
+  },
+  clearSearchBtn: {
+    padding: 4,
+  },
+  filterRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  filterPillChip: {
+    paddingHorizontal: 15,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.04)",
+    elevation: 1,
+  },
+  filterPillChipActive: {
+    backgroundColor: "#18181B",
+    borderColor: "#18181B",
+  },
+  filterPillText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#27272A",
+  },
+  filterPillTextActive: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+  },
+  confirmInlineRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  clearButton: {
+    height: 36,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.05)",
+  },
+  clearButtonText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  listHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginTop: 4,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  countText: {
+    fontSize: 12.5,
+    color: "#71717A",
+    fontWeight: "700",
+  },
+  emptyCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    paddingVertical: 32,
+    paddingHorizontal: 22,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 10px 26px rgba(24, 24, 27, 0.05)",
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: "#18181B",
+    marginBottom: 5,
+    textAlign: "center",
+  },
+  emptySubtitle: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: "#71717A",
+    textAlign: "center",
+    maxWidth: 320,
+  },
+  itemCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 8px 20px rgba(24, 24, 27, 0.05)",
+    elevation: 2,
+    gap: 10,
+  },
+  itemTop: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  itemImage: {
+    width: 76,
+    height: 76,
+    borderRadius: 14,
+    backgroundColor: "#F7F5F4",
+  },
+  itemInfo: {
+    flex: 1,
+    justifyContent: "center",
+  },
+  categoryBadge: {
+    alignSelf: "flex-start",
+    backgroundColor: "#F4F4F5",
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginBottom: 4,
+  },
+  categoryText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  itemName: {
+    fontSize: 15.5,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  itemPrice: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#18181B",
+    marginTop: 2,
+  },
+  itemStock: {
+    fontSize: 12,
+    color: "#71717A",
+    marginTop: 2,
+  },
+  itemDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: "#52525B",
+  },
+  cardDivider: {
+    height: 1,
+    backgroundColor: "#F4F4F5",
+  },
+  itemActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  pillActionNeutral: {
+    flex: 1,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  pillActionNeutralText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  pillActionDanger: {
+    flex: 1,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: "#FEF2F2",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  pillActionDangerFixed: {
+    height: 46,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    backgroundColor: "#FEF2F2",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pillActionDangerText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#B91C1C",
+  },
+  confirmRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  confirmText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#B91C1C",
+  },
+  confirmActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  cancelSmallBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+  },
+  cancelSmallText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#27272A",
+  },
+  confirmDeleteBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#DC2626",
+  },
+  confirmDeleteText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  ordersSection: {
+    gap: 14,
+  },
+  qrisPreview: {
+    width: "100%",
+    height: 200,
+    borderRadius: 16,
+    backgroundColor: "#F7F5F4",
+    marginTop: 10,
+  },
+  qrisPlaceholder: {
+    height: 128,
+    borderRadius: 16,
+    backgroundColor: "#F7F5F4",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 10,
+  },
+  qrisActionsRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 14,
+  },
+  orderCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 8px 20px rgba(24, 24, 27, 0.05)",
+    elevation: 2,
+    gap: 12,
+  },
+  orderTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  orderImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 14,
+    backgroundColor: "#F7F5F4",
+  },
+  orderMainInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  orderTitle: {
+    fontSize: 15.5,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  orderMeta: {
+    fontSize: 12.5,
+    color: "#52525B",
+    marginTop: 2,
+  },
+  orderDate: {
+    fontSize: 11,
+    color: "#A1A1AA",
+    marginTop: 2,
+  },
+  orderBottomRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  totalLabel: {
+    fontSize: 11,
+    color: "#71717A",
+  },
+  totalPrice: {
+    fontSize: 15.5,
+    fontWeight: "800",
+    color: "#18181B",
+    marginTop: 1,
+  },
+  statusBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  statusText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  buktiWrap: {
+    gap: 6,
+  },
+  buktiLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#52525B",
+  },
+  buktiImage: {
+    width: "100%",
+    height: 150,
+    borderRadius: 14,
+    backgroundColor: "#F7F5F4",
+  },
+  orderActionsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  approvePillBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: "#ECFDF5",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  approvePillText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#15803D",
+  },
+  completePillBtn: {
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(24, 24, 27, 0.45)",
+    justifyContent: "center",
+    padding: 18,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 500,
+    maxHeight: "90%",
+    alignSelf: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    padding: 20,
+    boxShadow: "0px 18px 40px rgba(24, 24, 27, 0.18)",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  modalSaveBtn: {
+    height: 46,
+    marginTop: 18,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  deniedContainer: {
+    flex: 1,
+    backgroundColor: "#F7F5F4",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+    gap: 10,
+  },
+  deniedIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 999,
+    backgroundColor: "#FEF2F2",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+  },
+  deniedTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  deniedSubtitle: {
+    fontSize: 13.5,
+    color: "#71717A",
+    textAlign: "center",
+    marginBottom: 8,
   },
 });

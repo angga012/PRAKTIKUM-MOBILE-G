@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
@@ -12,14 +12,20 @@ import {
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
+import { useChat } from "../contexts/ChatContext";
 import { useFavorites } from "../contexts/FavoritesContext";
 import { useNotifications } from "../contexts/NotificationContext";
+import {
+  getToolTargetKey,
+  useReviews,
+  type ReviewItem,
+} from "../contexts/ReviewContext";
 import { useSewa } from "../contexts/SewaContext";
 import { pickImageFile } from "../lib/imagePicker";
 import type { Alat } from "../Types/alat";
@@ -27,22 +33,7 @@ import type { ApiTool } from "../Types/api";
 
 const isWeb = Platform.OS === "web";
 
-type DetailTab = "detail" | "reviews" | "questions" | "rules";
-
-type ReviewItem = {
-  id: string;
-  author: string;
-  rating: number;
-  date: string;
-  comment: string;
-};
-
-type QuestionItem = {
-  id: string;
-  author: string;
-  question: string;
-  answer: string;
-};
+type DetailTab = "detail" | "reviews" | "chat";
 
 const DURATION_OPTIONS = [1, 2, 3, 5, 7] as const;
 
@@ -50,42 +41,6 @@ const GALLERY_VIEWS = [
   { key: "main", label: "Utama", contentFit: "cover" as const },
   { key: "studio", label: "Penuh", contentFit: "contain" as const },
   { key: "angle", label: "Detail", contentFit: "cover" as const },
-];
-
-const DEFAULT_REVIEWS: ReviewItem[] = [
-  {
-    id: "rev-1",
-    author: "Andi Pratama",
-    rating: 5,
-    date: "2 hari lalu",
-    comment:
-      "Alat bersih, terawat, dan langsung siap dipakai di proyek. Proses verifikasi QRIS juga cepat.",
-  },
-  {
-    id: "rev-2",
-    author: "Rizky Hidayat",
-    rating: 5,
-    date: "1 minggu lalu",
-    comment:
-      "Performa sangat mantap dan stok sesuai aplikasi. Sangat membantu untuk pekerjaan harian.",
-  },
-];
-
-const DEFAULT_QUESTIONS: QuestionItem[] = [
-  {
-    id: "q-1",
-    author: "Budi Santoso",
-    question: "Apakah alat sudah dicek kondisinya sebelum disewa?",
-    answer:
-      "Ya, setiap unit diperiksa kelayakan fungsi dan kelengkapannya sebelum diserahkan kepada penyewa.",
-  },
-  {
-    id: "q-2",
-    author: "Siti Rahma",
-    question: "Bagaimana cara konfirmasi pembayaran setelah scan QRIS?",
-    answer:
-      "Unggah foto bukti transfer pada formulir sewa, lalu Admin akan memverifikasi pesanan Anda.",
-  },
 ];
 
 function getInitials(name: string): string {
@@ -100,6 +55,7 @@ export default function DetailScreen() {
   const params = useLocalSearchParams<{
     id?: string;
     source?: string;
+    tab?: string;
     nama?: string;
     kategori?: string;
     hargaSewa?: string;
@@ -117,7 +73,29 @@ export default function DetailScreen() {
     likedApiTools,
   } = useFavorites();
   const { pushInAppNotification } = useNotifications();
-  const { createPesanan, qrisImage } = useSewa();
+  const {
+    getReviewsForTool,
+    refreshReviews,
+    addReview,
+    replyToReview,
+  } = useReviews();
+  const {
+    refreshChat,
+    getThreadsForTool,
+    getMessagesForUserThread,
+    sendUserMessage,
+    sendAdminReply,
+  } = useChat();
+  const { createPesanan, qrisImage, refreshSewa } = useSewa();
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAlat();
+      void refreshSewa();
+      void refreshReviews();
+      void refreshChat();
+    }, [refreshAlat, refreshChat, refreshReviews, refreshSewa]),
+  );
 
   const [apiStockOverride, setApiStockOverride] = useState<number | null>(null);
 
@@ -169,16 +147,39 @@ export default function DetailScreen() {
     params.stok,
   ]);
 
-  const [activeTab, setActiveTab] = useState<DetailTab>("detail");
+  const initialTab: DetailTab =
+    params.tab === "reviews" || params.tab === "chat" ? params.tab : "detail";
+
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [activeSlide, setActiveSlide] = useState(0);
   const [selectedDays, setSelectedDays] = useState<number>(1);
 
-  const [customReviews, setCustomReviews] = useState<ReviewItem[]>([]);
+  useEffect(() => {
+    if (
+      params.tab === "detail" ||
+      params.tab === "reviews" ||
+      params.tab === "chat"
+    ) {
+      setActiveTab(params.tab);
+    }
+  }, [params.tab]);
+
+  const [selectedStarFilter, setSelectedStarFilter] = useState<number | null>(
+    null,
+  );
   const [newReviewText, setNewReviewText] = useState("");
   const [newReviewRating, setNewReviewRating] = useState(5);
+  const [isSavingReview, setIsSavingReview] = useState(false);
 
-  const [customQuestions, setCustomQuestions] = useState<QuestionItem[]>([]);
-  const [newQuestionText, setNewQuestionText] = useState("");
+  const [replyingReviewId, setReplyingReviewId] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [isSavingReply, setIsSavingReply] = useState(false);
+
+  const [selectedThreadEmail, setSelectedThreadEmail] = useState<string | null>(
+    null,
+  );
+  const [chatInput, setChatInput] = useState("");
+  const [isSendingChat, setIsSendingChat] = useState(false);
 
   const [modalVisible, setModalVisible] = useState(false);
   const [jumlahText, setJumlahText] = useState("1");
@@ -189,14 +190,65 @@ export default function DetailScreen() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const targetKey = alat ? getToolTargetKey(alat.id, isApiItem) : "";
+  const currentUserEmail = session?.user.email ?? "pengguna@local";
+
   const reviews = useMemo(
-    () => [...customReviews, ...DEFAULT_REVIEWS],
-    [customReviews],
+    () => (alat ? getReviewsForTool(targetKey, alat.id, alat.nama) : []),
+    [alat, getReviewsForTool, targetKey],
   );
-  const questions = useMemo(
-    () => [...customQuestions, ...DEFAULT_QUESTIONS],
-    [customQuestions],
+
+  const chatThreads = useMemo(
+    () => (alat ? getThreadsForTool(targetKey) : []),
+    [alat, getThreadsForTool, targetKey],
   );
+
+  const activeAdminThread = useMemo(() => {
+    if (chatThreads.length === 0) return null;
+    if (selectedThreadEmail) {
+      const matched = chatThreads.find(
+        (t) =>
+          t.threadUserEmail.toLowerCase() ===
+          selectedThreadEmail.toLowerCase(),
+      );
+      if (matched) return matched;
+    }
+    return chatThreads[0];
+  }, [chatThreads, selectedThreadEmail]);
+
+  const userChatMessages = useMemo(
+    () =>
+      alat && !isAdmin
+        ? getMessagesForUserThread(targetKey, currentUserEmail)
+        : [],
+    [alat, currentUserEmail, getMessagesForUserThread, isAdmin, targetKey],
+  );
+
+  const displayedChatMessages = isAdmin
+    ? (activeAdminThread?.messages ?? [])
+    : userChatMessages;
+
+  const chatCount = isAdmin
+    ? chatThreads.reduce((sum, t) => sum + t.messages.length, 0)
+    : userChatMessages.length;
+
+  const ratingSummary = useMemo(() => {
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    let sum = 0;
+    for (const rev of reviews) {
+      const r = Math.min(5, Math.max(1, Math.round(rev.rating)));
+      counts[r] = (counts[r] ?? 0) + 1;
+      sum += rev.rating;
+    }
+    const average =
+      reviews.length > 0 ? (sum / reviews.length).toFixed(1) : "0.0";
+    return { counts, average };
+  }, [reviews]);
+
+  const filteredReviews = useMemo(() => {
+    if (selectedStarFilter === null) return reviews;
+    return reviews.filter((rev) => rev.rating === selectedStarFilter);
+  }, [reviews, selectedStarFilter]);
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -347,36 +399,70 @@ export default function DetailScreen() {
     }
   }
 
-  function handleAddReview() {
+  async function handleAddReview() {
+    if (!alat || isAdmin || isSavingReview) return;
     const trimmed = newReviewText.trim();
     if (!trimmed) return;
-    setCustomReviews((prev) => [
-      {
-        id: `rev-${Date.now()}`,
-        author: penyewaNama,
+    setIsSavingReview(true);
+    try {
+      await addReview({
+        targetKey,
+        alatId: alat.id,
+        alatNama: alat.nama,
         rating: newReviewRating,
-        date: "Baru saja",
         comment: trimmed,
-      },
-      ...prev,
-    ]);
-    setNewReviewText("");
-    setNewReviewRating(5);
+      });
+      setNewReviewText("");
+      setNewReviewRating(5);
+      setSelectedStarFilter(null);
+    } finally {
+      setIsSavingReview(false);
+    }
   }
 
-  function handleAddQuestion() {
-    const trimmed = newQuestionText.trim();
+  async function handleSaveReply(review: ReviewItem) {
+    if (!isAdmin || isSavingReply) return;
+    const trimmed = replyText.trim();
     if (!trimmed) return;
-    setCustomQuestions((prev) => [
-      {
-        id: `q-${Date.now()}`,
-        author: penyewaNama,
-        question: trimmed,
-        answer: "Pertanyaan Anda telah dicatat. Admin akan segera menanggapi.",
-      },
-      ...prev,
-    ]);
-    setNewQuestionText("");
+    setIsSavingReply(true);
+    try {
+      await replyToReview({ review, reply: trimmed });
+      setReplyingReviewId(null);
+      setReplyText("");
+    } finally {
+      setIsSavingReply(false);
+    }
+  }
+
+  async function handleSendChat() {
+    if (!alat || isSendingChat) return;
+    const trimmed = chatInput.trim();
+    if (!trimmed) return;
+    setIsSendingChat(true);
+    try {
+      if (isAdmin) {
+        if (!activeAdminThread) return;
+        await sendAdminReply({
+          targetKey,
+          alatId: alat.id,
+          alatNama: alat.nama,
+          threadUserId: activeAdminThread.threadUserId,
+          threadUserName: activeAdminThread.threadUserName,
+          threadUserEmail: activeAdminThread.threadUserEmail,
+          message: trimmed,
+        });
+      } else {
+        await sendUserMessage({
+          targetKey,
+          alatId: alat.id,
+          alatNama: alat.nama,
+          message: trimmed,
+        });
+      }
+      setChatInput("");
+    } finally {
+      setIsSendingChat(false);
+    }
   }
 
   return (
@@ -442,11 +528,10 @@ export default function DetailScreen() {
                 count: reviews.length,
               },
               {
-                key: "questions" as const,
-                label: "Pertanyaan",
-                count: questions.length,
+                key: "chat" as const,
+                label: isAdmin ? "Chat User" : "Chat Admin",
+                count: chatCount,
               },
-              { key: "rules" as const, label: "Aturan Sewa" },
             ].map((tab) => {
               const isActive = activeTab === tab.key;
               return (
@@ -544,11 +629,7 @@ export default function DetailScreen() {
                         alat.stok <= 0 && styles.topBadgeTextEmpty,
                       ]}
                     >
-                      {alat.stok >= 3
-                        ? "Top item"
-                        : alat.stok > 0
-                          ? "Tersedia"
-                          : "Stok habis"}
+                      {alat.stok > 0 ? "Tersedia" : "Stok habis"}
                     </Text>
                   </View>
                 </View>
@@ -646,7 +727,7 @@ export default function DetailScreen() {
                     </Pressable>
                   </View>
 
-                  {topReview && (
+                  {topReview ? (
                     <View style={styles.reviewItem}>
                       <View style={styles.reviewTopRow}>
                         <View style={styles.reviewAuthorRow}>
@@ -670,6 +751,10 @@ export default function DetailScreen() {
                         {topReview.comment}
                       </Text>
                     </View>
+                  ) : (
+                    <Text style={styles.reviewSnippet}>
+                      Belum ada ulasan dari pengguna.
+                    </Text>
                   )}
                 </View>
               </View>
@@ -687,156 +772,406 @@ export default function DetailScreen() {
                 </View>
                 <View style={styles.ratingSummaryPill}>
                   <Ionicons name="star" size={15} color="#FACC15" />
-                  <Text style={styles.ratingSummaryText}>5.0</Text>
+                  <Text style={styles.ratingSummaryText}>
+                    {ratingSummary.average}
+                  </Text>
                 </View>
               </View>
 
-              <View style={styles.composeCard}>
-                <Text style={styles.composeTitle}>Tulis Ulasan Anda</Text>
-                <View style={styles.starSelectRow}>
-                  {[1, 2, 3, 4, 5].map((star) => (
+              {!isAdmin && (
+                <View style={styles.composeCard}>
+                  <Text style={styles.composeTitle}>Tulis Ulasan Anda</Text>
+                  <View style={styles.starSelectRow}>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <Pressable
+                        key={star}
+                        onPress={() => setNewReviewRating(star)}
+                        hitSlop={4}
+                      >
+                        <Ionicons
+                          name={star <= newReviewRating ? "star" : "star-outline"}
+                          size={22}
+                          color="#FACC15"
+                        />
+                      </Pressable>
+                    ))}
+                  </View>
+                  <TextInput
+                    value={newReviewText}
+                    onChangeText={setNewReviewText}
+                    placeholder="Bagikan pengalaman Anda menggunakan alat ini..."
+                    placeholderTextColor="#9CA3AF"
+                    multiline
+                    style={styles.composeInput}
+                  />
+                  <Pressable
+                    onPress={() => void handleAddReview()}
+                    style={({ pressed }) => [
+                      styles.composeBtn,
+                      (!newReviewText.trim() || isSavingReview) &&
+                        styles.buttonDisabled,
+                      pressed && styles.pressed,
+                    ]}
+                    disabled={!newReviewText.trim() || isSavingReview}
+                  >
+                    <Text style={styles.composeBtnText}>
+                      {isSavingReview ? "Mengirim..." : "Kirim Ulasan"}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.starFilterRow}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setSelectedStarFilter(null)}
+                  style={[
+                    styles.starFilterChip,
+                    selectedStarFilter === null && styles.starFilterChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.starFilterText,
+                      selectedStarFilter === null &&
+                        styles.starFilterTextActive,
+                    ]}
+                  >
+                    Semua ({reviews.length})
+                  </Text>
+                </Pressable>
+
+                {[5, 4, 3, 2, 1].map((star) => {
+                  const active = selectedStarFilter === star;
+                  return (
                     <Pressable
                       key={star}
-                      onPress={() => setNewReviewRating(star)}
-                      hitSlop={4}
+                      accessibilityRole="button"
+                      onPress={() =>
+                        setSelectedStarFilter(active ? null : star)
+                      }
+                      style={[
+                        styles.starFilterChip,
+                        active && styles.starFilterChipActive,
+                      ]}
                     >
                       <Ionicons
-                        name={star <= newReviewRating ? "star" : "star-outline"}
-                        size={20}
-                        color="#FACC15"
+                        name="star"
+                        size={13}
+                        color={active ? "#FACC15" : "#F59E0B"}
                       />
+                      <Text
+                        style={[
+                          styles.starFilterText,
+                          active && styles.starFilterTextActive,
+                        ]}
+                      >
+                        {star} ({ratingSummary.counts[star] ?? 0})
+                      </Text>
                     </Pressable>
-                  ))}
-                </View>
-                <TextInput
-                  value={newReviewText}
-                  onChangeText={setNewReviewText}
-                  placeholder="Bagikan pengalaman Anda menggunakan alat ini..."
-                  placeholderTextColor="#9CA3AF"
-                  multiline
-                  style={styles.composeInput}
-                />
-                <Pressable
-                  onPress={handleAddReview}
-                  style={({ pressed }) => [
-                    styles.composeBtn,
-                    !newReviewText.trim() && styles.buttonDisabled,
-                    pressed && styles.pressed,
-                  ]}
-                  disabled={!newReviewText.trim()}
-                >
-                  <Text style={styles.composeBtnText}>Kirim Ulasan</Text>
-                </Pressable>
-              </View>
+                  );
+                })}
+              </ScrollView>
 
               <View style={styles.listGap}>
-                {reviews.map((rev) => (
-                  <View key={rev.id} style={styles.listCard}>
-                    <View style={styles.reviewTopRow}>
-                      <View style={styles.reviewAuthorRow}>
-                        <View style={styles.reviewerAvatar}>
-                          <Text style={styles.reviewerInitials}>
-                            {getInitials(rev.author)}
+                {filteredReviews.length === 0 ? (
+                  <View style={styles.emptyFilterBox}>
+                    <Ionicons name="star-outline" size={26} color="#9CA3AF" />
+                    <Text style={styles.emptyFilterText}>
+                      {selectedStarFilter === null
+                        ? "Belum ada ulasan dari pengguna."
+                        : `Belum ada ulasan dengan ${selectedStarFilter} bintang.`}
+                    </Text>
+                    {selectedStarFilter !== null && (
+                      <Pressable
+                        onPress={() => setSelectedStarFilter(null)}
+                        style={styles.resetFilterPill}
+                      >
+                        <Text style={styles.resetFilterPillText}>
+                          Tampilkan Semua
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ) : (
+                  filteredReviews.map((rev) => {
+                    const isReplying = replyingReviewId === rev.id;
+                    return (
+                      <View key={rev.id} style={styles.listCard}>
+                        <View style={styles.reviewTopRow}>
+                          <View style={styles.reviewAuthorRow}>
+                            <View style={styles.reviewerAvatar}>
+                              <Text style={styles.reviewerInitials}>
+                                {getInitials(rev.author)}
+                              </Text>
+                            </View>
+                            <View>
+                              <Text style={styles.reviewerName}>
+                                {rev.author}
+                              </Text>
+                              <Text style={styles.reviewDate}>{rev.date}</Text>
+                            </View>
+                          </View>
+                          <View style={styles.ratingInline}>
+                            <Text style={styles.ratingText}>
+                              {rev.rating}/5
+                            </Text>
+                            <Ionicons name="star" size={14} color="#FACC15" />
+                          </View>
+                        </View>
+                        <Text style={styles.reviewBody}>{rev.comment}</Text>
+
+                        {rev.adminReply && (
+                          <View style={styles.adminReplyBox}>
+                            <View style={styles.adminReplyHeader}>
+                              <View style={styles.adminReplyBadge}>
+                                <Ionicons
+                                  name="shield-checkmark"
+                                  size={12}
+                                  color="#18181B"
+                                />
+                                <Text style={styles.adminReplyBadgeText}>
+                                  Balasan Admin
+                                </Text>
+                              </View>
+                              {rev.adminReplyAt && (
+                                <Text style={styles.adminReplyDate}>
+                                  {rev.adminReplyAt}
+                                </Text>
+                              )}
+                            </View>
+                            <Text style={styles.adminReplyText}>
+                              {rev.adminReply}
+                            </Text>
+                          </View>
+                        )}
+
+                        {isAdmin && (
+                          <View style={styles.adminReplyActionArea}>
+                            {isReplying ? (
+                              <View style={styles.replyComposeBox}>
+                                <TextInput
+                                  value={replyText}
+                                  onChangeText={setReplyText}
+                                  placeholder="Tulis balasan Admin untuk ulasan ini..."
+                                  placeholderTextColor="#9CA3AF"
+                                  multiline
+                                  style={styles.composeInput}
+                                />
+                                <View style={styles.replyComposeButtons}>
+                                  <Pressable
+                                    onPress={() => {
+                                      setReplyingReviewId(null);
+                                      setReplyText("");
+                                    }}
+                                    style={styles.replyCancelBtn}
+                                  >
+                                    <Text style={styles.replyCancelText}>
+                                      Batal
+                                    </Text>
+                                  </Pressable>
+                                  <Pressable
+                                    disabled={!replyText.trim() || isSavingReply}
+                                    onPress={() => void handleSaveReply(rev)}
+                                    style={[
+                                      styles.composeBtn,
+                                      (!replyText.trim() || isSavingReply) &&
+                                        styles.buttonDisabled,
+                                    ]}
+                                  >
+                                    <Text style={styles.composeBtnText}>
+                                      {isSavingReply
+                                        ? "Mengirim..."
+                                        : "Kirim Balasan"}
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              </View>
+                            ) : (
+                              <Pressable
+                                onPress={() => {
+                                  setReplyingReviewId(rev.id);
+                                  setReplyText(rev.adminReply ?? "");
+                                }}
+                                style={styles.replyTriggerBtn}
+                              >
+                                <Ionicons
+                                  name="return-down-forward-outline"
+                                  size={14}
+                                  color="#18181B"
+                                />
+                                <Text style={styles.replyTriggerText}>
+                                  {rev.adminReply
+                                    ? "Edit Balasan"
+                                    : "Balas Ulasan"}
+                                </Text>
+                              </Pressable>
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            </View>
+          )}
+
+          {activeTab === "chat" && (
+            <View style={styles.detailCard}>
+              <Text style={styles.itemTitle}>
+                {isAdmin ? "Chat dengan User" : "Chat dengan Admin"}
+              </Text>
+              <Text style={[styles.sectionLabelMuted, styles.tabSubtext]}>
+                {isAdmin
+                  ? `Balas pesan pengguna terkait ${alat.nama}.`
+                  : `Tanyakan ketersediaan, kondisi, atau penyewaan ${alat.nama}.`}
+              </Text>
+
+              {isAdmin && chatThreads.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chatThreadRow}
+                >
+                  {chatThreads.map((thread) => {
+                    const active =
+                      activeAdminThread?.threadUserEmail.toLowerCase() ===
+                      thread.threadUserEmail.toLowerCase();
+                    return (
+                      <Pressable
+                        key={thread.threadUserEmail}
+                        onPress={() =>
+                          setSelectedThreadEmail(thread.threadUserEmail)
+                        }
+                        style={[
+                          styles.starFilterChip,
+                          active && styles.starFilterChipActive,
+                        ]}
+                      >
+                        <Ionicons
+                          name="person-outline"
+                          size={13}
+                          color={active ? "#FFFFFF" : "#18181B"}
+                        />
+                        <Text
+                          style={[
+                            styles.starFilterText,
+                            active && styles.starFilterTextActive,
+                          ]}
+                        >
+                          {thread.threadUserName} ({thread.messages.length})
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
+              {displayedChatMessages.length === 0 ? (
+                <View style={styles.emptyFilterBox}>
+                  <Ionicons
+                    name="chatbubbles-outline"
+                    size={28}
+                    color="#9CA3AF"
+                  />
+                  <Text style={styles.emptyFilterText}>
+                    {isAdmin
+                      ? "Belum ada pesan chat dari pengguna untuk alat ini."
+                      : "Belum ada pesan. Mulai chat dengan Admin sekarang."}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.chatMessagesWrap}>
+                  {displayedChatMessages.map((msg) => {
+                    const isMine = isAdmin
+                      ? msg.senderRole === "admin"
+                      : msg.senderRole === "user";
+                    return (
+                      <View
+                        key={msg.id}
+                        style={[
+                          styles.chatBubbleRow,
+                          isMine
+                            ? styles.chatBubbleRowMine
+                            : styles.chatBubbleRowOther,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.chatBubble,
+                            isMine
+                              ? styles.chatBubbleMine
+                              : styles.chatBubbleOther,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.chatSenderLabel,
+                              isMine && styles.chatSenderLabelMine,
+                            ]}
+                          >
+                            {msg.senderRole === "admin"
+                              ? "Admin"
+                              : msg.senderName}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.chatBubbleText,
+                              isMine && styles.chatBubbleTextMine,
+                            ]}
+                          >
+                            {msg.message}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.chatTimeText,
+                              isMine && styles.chatTimeTextMine,
+                            ]}
+                          >
+                            {msg.timeLabel}
                           </Text>
                         </View>
-                        <View>
-                          <Text style={styles.reviewerName}>{rev.author}</Text>
-                          <Text style={styles.reviewDate}>{rev.date}</Text>
-                        </View>
                       </View>
-                      <View style={styles.ratingInline}>
-                        <Text style={styles.ratingText}>{rev.rating}/5</Text>
-                        <Ionicons name="star" size={14} color="#FACC15" />
-                      </View>
-                    </View>
-                    <Text style={styles.reviewBody}>{rev.comment}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
+                    );
+                  })}
+                </View>
+              )}
 
-          {activeTab === "questions" && (
-            <View style={styles.detailCard}>
-              <Text style={styles.itemTitle}>Pertanyaan & Jawaban</Text>
-              <Text style={[styles.sectionLabelMuted, styles.tabSubtext]}>
-                Tanyakan hal seputar penggunaan atau penyewaan {alat.nama}.
-              </Text>
-
-              <View style={styles.composeCard}>
-                <TextInput
-                  value={newQuestionText}
-                  onChangeText={setNewQuestionText}
-                  placeholder="Tulis pertanyaan tentang alat ini..."
-                  placeholderTextColor="#9CA3AF"
-                  style={styles.composeInput}
-                />
-                <Pressable
-                  onPress={handleAddQuestion}
-                  style={({ pressed }) => [
-                    styles.composeBtn,
-                    !newQuestionText.trim() && styles.buttonDisabled,
-                    pressed && styles.pressed,
-                  ]}
-                  disabled={!newQuestionText.trim()}
-                >
-                  <Text style={styles.composeBtnText}>Ajukan Pertanyaan</Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.listGap}>
-                {questions.map((item) => (
-                  <View key={item.id} style={styles.listCard}>
-                    <Text style={styles.qaQuestion}>Q: {item.question}</Text>
-                    <Text style={styles.qaAuthor}>Oleh {item.author}</Text>
-                    <Text style={styles.qaAnswer}>{item.answer}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {activeTab === "rules" && (
-            <View style={styles.detailCard}>
-              <Text style={styles.itemTitle}>Aturan & Informasi Sewa</Text>
-              <Text style={[styles.sectionLabelMuted, styles.tabSubtext]}>
-                Ketentuan penyewaan untuk {alat.nama}
-              </Text>
-
-              <View style={styles.listGap}>
-                {[
-                  {
-                    icon: "pricetag-outline" as const,
-                    title: "Tarif Sewa Harian",
-                    desc: `Rp ${alat.hargaSewa.toLocaleString("id-ID")} per unit setiap hari.`,
-                  },
-                  {
-                    icon: "cube-outline" as const,
-                    title: "Ketersediaan Stok",
-                    desc: `${alat.stok} unit tersedia dan siap disewa.`,
-                  },
-                  {
-                    icon: "qr-code-outline" as const,
-                    title: "Pembayaran QRIS",
-                    desc: "Pembayaran dilakukan via QRIS dan diverifikasi oleh Admin sebelum unit disiapkan.",
-                  },
-                  {
-                    icon: "shield-checkmark-outline" as const,
-                    title: "Pengembalian Unit",
-                    desc: "Harap mengembalikan alat tepat waktu dalam kondisi bersih dan berfungsi baik.",
-                  },
-                ].map((rule) => (
-                  <View key={rule.title} style={styles.ruleRow}>
-                    <View style={styles.ruleIconBox}>
-                      <Ionicons name={rule.icon} size={18} color="#18181B" />
-                    </View>
-                    <View style={styles.ruleContent}>
-                      <Text style={styles.ruleTitle}>{rule.title}</Text>
-                      <Text style={styles.ruleDesc}>{rule.desc}</Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
+              {(!isAdmin || activeAdminThread !== null) && (
+                <View style={styles.chatInputBar}>
+                  <TextInput
+                    value={chatInput}
+                    onChangeText={setChatInput}
+                    placeholder={
+                      isAdmin
+                        ? `Balas ${activeAdminThread?.threadUserName ?? "pengguna"}...`
+                        : "Tulis pesan ke Admin..."
+                    }
+                    placeholderTextColor="#9CA3AF"
+                    style={styles.chatTextInput}
+                    multiline
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Kirim pesan"
+                    disabled={!chatInput.trim() || isSendingChat}
+                    onPress={() => void handleSendChat()}
+                    style={({ pressed }) => [
+                      styles.chatSendBtn,
+                      (!chatInput.trim() || isSendingChat) &&
+                        styles.buttonDisabled,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Ionicons name="send" size={16} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              )}
             </View>
           )}
         </ScrollView>
@@ -1120,7 +1455,7 @@ const styles = StyleSheet.create({
     transform: [{ scale: 1.12 }],
   },
   statusBadgePill: {
-    backgroundColor: "#FAD94B",
+    backgroundColor: "#ECFDF5",
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 6,
@@ -1131,7 +1466,7 @@ const styles = StyleSheet.create({
   topBadgeText: {
     fontSize: 12.5,
     fontWeight: "700",
-    color: "#111827",
+    color: "#15803D",
   },
   topBadgeTextEmpty: {
     color: "#B91C1C",
@@ -1437,6 +1772,155 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     color: "#4B5563",
   },
+  adminInfoBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#F4F4F5",
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+  },
+  adminInfoBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#27272A",
+  },
+  starFilterRow: {
+    gap: 8,
+    paddingBottom: 14,
+  },
+  starFilterChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+  },
+  starFilterChipActive: {
+    backgroundColor: "#18181B",
+    borderColor: "#18181B",
+  },
+  starFilterText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#27272A",
+  },
+  starFilterTextActive: {
+    color: "#FFFFFF",
+  },
+  emptyFilterBox: {
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 22,
+    paddingHorizontal: 16,
+    backgroundColor: "#F9FAFB",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#F1F5F9",
+  },
+  emptyFilterText: {
+    fontSize: 13,
+    color: "#6B7280",
+    textAlign: "center",
+  },
+  resetFilterPill: {
+    marginTop: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+  },
+  resetFilterPillText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  adminReplyBox: {
+    marginTop: 10,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#E4E4E7",
+    borderLeftWidth: 3,
+    borderLeftColor: "#18181B",
+  },
+  adminReplyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 4,
+  },
+  adminReplyBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  adminReplyBadgeText: {
+    fontSize: 11.5,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  adminReplyDate: {
+    fontSize: 10.5,
+    color: "#9CA3AF",
+  },
+  adminReplyText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: "#3F3F46",
+  },
+  adminReplyActionArea: {
+    marginTop: 10,
+  },
+  replyTriggerBtn: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#D4D4D8",
+  },
+  replyTriggerText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  replyComposeBox: {
+    gap: 8,
+    marginTop: 2,
+  },
+  replyComposeButtons: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    gap: 8,
+  },
+  replyCancelBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: "#E4E4E7",
+  },
+  replyCancelText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#27272A",
+  },
   ruleRow: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -1688,5 +2172,91 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 14,
     fontWeight: "bold",
+  },
+  chatThreadRow: {
+    gap: 8,
+    paddingBottom: 14,
+  },
+  chatMessagesWrap: {
+    gap: 10,
+    marginBottom: 14,
+  },
+  chatBubbleRow: {
+    flexDirection: "row",
+    width: "100%",
+  },
+  chatBubbleRowMine: {
+    justifyContent: "flex-end",
+  },
+  chatBubbleRowOther: {
+    justifyContent: "flex-start",
+  },
+  chatBubble: {
+    maxWidth: "82%",
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 3,
+  },
+  chatBubbleMine: {
+    backgroundColor: "#18181B",
+    borderBottomRightRadius: 6,
+  },
+  chatBubbleOther: {
+    backgroundColor: "#F4F4F5",
+    borderBottomLeftRadius: 6,
+  },
+  chatSenderLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#71717A",
+  },
+  chatSenderLabelMine: {
+    color: "#D4D4D8",
+  },
+  chatBubbleText: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: "#18181B",
+  },
+  chatBubbleTextMine: {
+    color: "#FFFFFF",
+  },
+  chatTimeText: {
+    fontSize: 10,
+    color: "#A1A1AA",
+    alignSelf: "flex-end",
+    marginTop: 2,
+  },
+  chatTimeTextMine: {
+    color: "#D4D4D8",
+  },
+  chatInputBar: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 10,
+    marginTop: 6,
+    backgroundColor: "#F8F8FC",
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    paddingLeft: 14,
+    paddingRight: 6,
+    paddingVertical: 6,
+  },
+  chatTextInput: {
+    flex: 1,
+    fontSize: 13.5,
+    color: "#111827",
+    maxHeight: 96,
+    paddingVertical: 6,
+  },
+  chatSendBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

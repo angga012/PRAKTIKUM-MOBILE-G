@@ -311,10 +311,33 @@ export function resolveNotificationRoute(
       rawId !== undefined && rawId !== null && String(rawId).trim() !== ""
         ? String(rawId).trim()
         : "1";
+    const params: Record<string, string> = { id };
+    if (typeof data.source === "string" && data.source.trim()) {
+      params.source = data.source.trim();
+    }
+    if (typeof data.tab === "string" && data.tab.trim()) {
+      params.tab = data.tab.trim();
+    }
     router.push({
       pathname: "/detail",
-      params: { id },
+      params,
     });
+    return true;
+  }
+
+  if (route === "/admin" || route.startsWith("/admin?")) {
+    const tabFromQuery = route.includes("tab=pesanan")
+      ? "pesanan"
+      : route.includes("tab=posting")
+        ? "posting"
+        : typeof data.tab === "string"
+          ? data.tab
+          : undefined;
+    router.push(
+      tabFromQuery
+        ? { pathname: "/admin", params: { tab: tabFromQuery } }
+        : ("/admin" as Href),
+    );
     return true;
   }
 

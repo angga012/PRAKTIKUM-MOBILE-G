@@ -19,7 +19,6 @@ export default function AlatCard({
   onToggleLike,
   actionLabel = "Sewa",
 }: AlatCardProps) {
-  const isTopItem = alat.stok >= 3;
   const isOutOfStock = alat.stok <= 0;
 
   return (
@@ -61,21 +60,15 @@ export default function AlatCard({
         )}
       </View>
 
-      {(isTopItem || isOutOfStock) && (
+      {isOutOfStock && (
         <View
           pointerEvents="none"
-          style={[
-            styles.floatingBadge,
-            isOutOfStock && styles.floatingBadgeEmpty,
-          ]}
+          style={[styles.floatingBadge, styles.floatingBadgeEmpty]}
         >
           <Text
-            style={[
-              styles.floatingBadgeText,
-              isOutOfStock && styles.floatingBadgeTextEmpty,
-            ]}
+            style={[styles.floatingBadgeText, styles.floatingBadgeTextEmpty]}
           >
-            {isOutOfStock ? "Stok habis" : "Top item"}
+            Stok habis
           </Text>
         </View>
       )}
@@ -98,11 +91,13 @@ export default function AlatCard({
         <View
           style={[styles.button, isOutOfStock && styles.buttonOutOfStock]}
         >
-          <Ionicons
-            name="basket-outline"
-            size={15}
-            color={isOutOfStock ? "#9CA3AF" : "#18181B"}
-          />
+          {(isOutOfStock || actionLabel !== "Detail") && (
+            <Ionicons
+              name="basket-outline"
+              size={15}
+              color={isOutOfStock ? "#9CA3AF" : "#18181B"}
+            />
+          )}
           <Text
             style={[
               styles.buttonText,

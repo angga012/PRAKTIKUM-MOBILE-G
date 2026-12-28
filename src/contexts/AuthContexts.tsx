@@ -130,6 +130,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (session?.access_token && session.user.id !== "local-admin-001") {
+      void supabase.realtime.setAuth(session.access_token);
+    }
+  }, [session?.access_token, session?.user.id]);
+
+  useEffect(() => {
     let isMounted = true;
 
     const {
@@ -137,6 +143,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!isMounted) return;
       if (nextSession) {
+        void supabase.realtime.setAuth(nextSession.access_token);
         setSession(nextSession);
         setIsLoading(false);
       } else {
@@ -150,10 +157,30 @@ export function AuthProvider({ children }: PropsWithChildren) {
     });
 
     void Promise.all([supabase.auth.getSession(), getStoredAdminSession()])
-      .then(([{ data, error: sessionError }, adminSession]) => {
+      .then(async ([{ data, error: sessionError }, adminSession]) => {
         if (!isMounted) return;
         if (sessionError) throw sessionError;
-        setSession(data.session ?? adminSession);
+        if (data.session) {
+          void supabase.realtime.setAuth(data.session.access_token);
+          setSession(data.session);
+          setIsLoading(false);
+          return;
+        }
+        if (adminSession) {
+          const { data: reAuth } = await supabase.auth.signInWithPassword({
+            email: ADMIN_EMAIL,
+            password: ADMIN_PASS,
+          });
+          if (!isMounted) return;
+          if (reAuth.session) {
+            await setStoredAdminSession(false);
+            void supabase.realtime.setAuth(reAuth.session.access_token);
+            setSession(reAuth.session);
+            setIsLoading(false);
+            return;
+          }
+        }
+        setSession(adminSession);
         setIsLoading(false);
       })
       .catch((sessionError: unknown) => {

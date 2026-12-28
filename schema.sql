@@ -207,6 +207,52 @@ create table if not exists public.notifikasi (
   created_at timestamptz not null default now()
 );
 
+-- 9. Tabel Ulasan Alat (User memberi ulasan, Admin hanya membalas)
+create table if not exists public.ulasan (
+  id text primary key,
+  target_key text not null,
+  alat_id bigint,
+  alat_nama text not null,
+  user_id uuid references auth.users (id) on delete set null,
+  author_name text not null,
+  author_email text not null,
+  rating integer not null check (rating >= 1 and rating <= 5),
+  comment text not null,
+  admin_reply text,
+  admin_reply_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- 10. Tabel Pertanyaan Alat (User bertanya, Admin menjawab)
+create table if not exists public.pertanyaan (
+  id text primary key,
+  target_key text not null,
+  alat_id bigint,
+  alat_nama text not null,
+  user_id uuid references auth.users (id) on delete set null,
+  author_name text not null,
+  author_email text not null,
+  question text not null,
+  admin_answer text,
+  admin_answer_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- 11. Tabel Chat Admin & User per Alat
+create table if not exists public.chat_pesan (
+  id text primary key,
+  target_key text not null,
+  alat_id bigint,
+  alat_nama text not null,
+  thread_user_id uuid references auth.users (id) on delete set null,
+  thread_user_name text not null,
+  thread_user_email text not null,
+  sender_role text not null check (sender_role in ('user', 'admin')),
+  sender_name text not null,
+  message text not null,
+  created_at timestamptz not null default now()
+);
+
 -- =========================================================
 -- ROW LEVEL SECURITY (RLS)
 -- =========================================================
@@ -216,6 +262,9 @@ alter table public.pesanan_sewa enable row level security;
 alter table public.pengaturan_pembayaran enable row level security;
 alter table public.favorit enable row level security;
 alter table public.notifikasi enable row level security;
+alter table public.ulasan enable row level security;
+alter table public.pertanyaan enable row level security;
+alter table public.chat_pesan enable row level security;
 
 -- Profiles
 drop policy if exists "User melihat profil sendiri atau admin lihat semua" on public.profiles;
@@ -294,6 +343,72 @@ create policy "User kelola notifikasi sendiri"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+-- Ulasan
+drop policy if exists "Semua user dapat membaca ulasan" on public.ulasan;
+create policy "Semua user dapat membaca ulasan"
+  on public.ulasan for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Hanya user yang dapat membuat ulasan" on public.ulasan;
+create policy "Hanya user yang dapat membuat ulasan"
+  on public.ulasan for insert
+  to authenticated
+  with check (
+    (not public.is_admin() and (auth.uid() = user_id or user_id is null))
+    or (public.is_admin() and admin_reply is not null)
+  );
+
+drop policy if exists "Hanya admin yang dapat membalas ulasan" on public.ulasan;
+create policy "Hanya admin yang dapat membalas ulasan"
+  on public.ulasan for update
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Pertanyaan
+drop policy if exists "Semua user dapat membaca pertanyaan" on public.pertanyaan;
+create policy "Semua user dapat membaca pertanyaan"
+  on public.pertanyaan for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Hanya user yang dapat mengajukan pertanyaan" on public.pertanyaan;
+create policy "Hanya user yang dapat mengajukan pertanyaan"
+  on public.pertanyaan for insert
+  to authenticated
+  with check (
+    (not public.is_admin() and (auth.uid() = user_id or user_id is null))
+    or (public.is_admin() and admin_answer is not null)
+  );
+
+drop policy if exists "Hanya admin yang dapat menjawab pertanyaan" on public.pertanyaan;
+create policy "Hanya admin yang dapat menjawab pertanyaan"
+  on public.pertanyaan for update
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Chat Admin & User
+drop policy if exists "User dan admin membaca chat terkait" on public.chat_pesan;
+create policy "User dan admin membaca chat terkait"
+  on public.chat_pesan for select
+  to authenticated
+  using (
+    public.is_admin()
+    or auth.uid() = thread_user_id
+    or lower(thread_user_email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
+
+drop policy if exists "User dan admin mengirim pesan chat" on public.chat_pesan;
+create policy "User dan admin mengirim pesan chat"
+  on public.chat_pesan for insert
+  to authenticated
+  with check (
+    (not public.is_admin() and sender_role = 'user')
+    or (public.is_admin() and sender_role = 'admin')
+  );
+
 -- =========================================================
 -- AKTIFKAN SUPABASE REALTIME UNTUK SINKRONISASI ANTAR DEVICE
 -- =========================================================
@@ -318,6 +433,34 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'pengaturan_pembayaran'
   ) then
     alter publication supabase_realtime add table public.pengaturan_pembayaran;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ulasan'
+  ) then
+    alter publication supabase_realtime add table public.ulasan;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'pertanyaan'
+  ) then
+    alter publication supabase_realtime add table public.pertanyaan;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'notifikasi'
+  ) then
+    alter publication supabase_realtime add table public.notifikasi;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'chat_pesan'
+  ) then
+    alter publication supabase_realtime add table public.chat_pesan;
   end if;
 end $$;
 
