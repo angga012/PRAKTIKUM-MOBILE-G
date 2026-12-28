@@ -508,7 +508,7 @@ export default function HomeScreen() {
                                   : "heart-outline"
                               }
                               size={18}
-                              color="#7B6EF6"
+                              color="#18181B"
                             />
                           </Pressable>
                         </View>

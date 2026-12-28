@@ -172,7 +172,7 @@ export default function DetailScreen() {
             <Ionicons
               name={isAlatLiked(alat.id) ? "heart" : "heart-outline"}
               size={22}
-              color="#7B6EF6"
+              color="#18181B"
             />
           </Pressable>
         </View>

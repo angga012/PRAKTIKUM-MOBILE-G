@@ -1,5 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -7,18 +7,24 @@ import { useAuth } from "@/contexts/AuthContexts";
 import { useFavorites } from "@/contexts/FavoritesContext";
 import { useSewa } from "@/contexts/SewaContext";
 
-export type BottomTabKey = "beranda" | "disukai" | "pesanan" | "profil";
+export type BottomTabKey =
+  | "beranda"
+  | "disukai"
+  | "posting"
+  | "pesanan"
+  | "profil";
 
 type FloatingBottomNavProps = {
-  activeTab: BottomTabKey;
+  activeTab?: BottomTabKey;
 };
 
 type TabConfig = {
   key: BottomTabKey;
   label: string;
-  route: "/" | "/disukai" | "/pesanan" | "/profil";
+  route: Href;
   icon: keyof typeof Ionicons.glyphMap;
   activeIcon: keyof typeof Ionicons.glyphMap;
+  adminOnly?: boolean;
 };
 
 const TABS: TabConfig[] = [
@@ -35,6 +41,14 @@ const TABS: TabConfig[] = [
     route: "/disukai",
     icon: "heart-outline",
     activeIcon: "heart",
+  },
+  {
+    key: "posting",
+    label: "Posting",
+    route: "/admin?tab=posting",
+    icon: "add-circle-outline",
+    activeIcon: "add-circle",
+    adminOnly: true,
   },
   {
     key: "pesanan",
@@ -57,7 +71,7 @@ export default function FloatingBottomNav({
 }: FloatingBottomNavProps) {
   const insets = useSafeAreaInsets();
   const isWeb = Platform.OS === "web";
-  const { session } = useAuth();
+  const { isAdmin, session } = useAuth();
   const { pesananList } = useSewa();
   const { totalLikedCount } = useFavorites();
 
@@ -66,6 +80,7 @@ export default function FloatingBottomNav({
     (order) => order.penyewaEmail === userEmail,
   ).length;
 
+  const visibleTabs = TABS.filter((tab) => !tab.adminOnly || isAdmin);
   const bottomOffset = isWeb ? 18 : Math.max(insets.bottom + 10, 14);
 
   const handleNavigate = (tab: TabConfig) => {
@@ -74,9 +89,17 @@ export default function FloatingBottomNav({
   };
 
   return (
-    <View pointerEvents="box-none" style={[navStyles.wrapper, { bottom: bottomOffset }]}>
-      <View style={navStyles.pillContainer}>
-        {TABS.map((tab) => {
+    <View
+      pointerEvents="box-none"
+      style={[navStyles.wrapper, { bottom: bottomOffset }]}
+    >
+      <View
+        style={[
+          navStyles.pillContainer,
+          isAdmin && navStyles.pillContainerAdmin,
+        ]}
+      >
+        {visibleTabs.map((tab) => {
           const isActive = tab.key === activeTab;
           const badgeCount =
             tab.key === "pesanan"
@@ -94,7 +117,9 @@ export default function FloatingBottomNav({
               onPress={() => handleNavigate(tab)}
               style={({ pressed }) => [
                 navStyles.tabItem,
+                isAdmin && navStyles.tabItemCompact,
                 isActive && navStyles.tabItemActive,
+                isActive && isAdmin && navStyles.tabItemActiveCompact,
                 pressed && navStyles.tabPressed,
               ]}
             >
@@ -154,6 +179,10 @@ const navStyles = StyleSheet.create({
     boxShadow: "0px 14px 34px rgba(24, 24, 27, 0.14)",
     elevation: 10,
   },
+  pillContainerAdmin: {
+    maxWidth: 396,
+    gap: 2,
+  },
   tabItem: {
     height: 46,
     minWidth: 52,
@@ -164,11 +193,19 @@ const navStyles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
   },
+  tabItemCompact: {
+    minWidth: 44,
+    paddingHorizontal: 11,
+  },
   tabItemActive: {
-    backgroundColor: "#5B4EF5",
+    backgroundColor: "#18181B",
     paddingHorizontal: 18,
-    boxShadow: "0px 6px 14px rgba(91, 78, 245, 0.35)",
+    boxShadow: "0px 6px 14px rgba(24, 24, 27, 0.28)",
     elevation: 4,
+  },
+  tabItemActiveCompact: {
+    paddingHorizontal: 14,
+    gap: 6,
   },
   tabPressed: {
     opacity: 0.84,
@@ -181,7 +218,7 @@ const navStyles = StyleSheet.create({
   },
   activeLabel: {
     color: "#FFFFFF",
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: "700",
   },
   badge: {
@@ -199,7 +236,7 @@ const navStyles = StyleSheet.create({
     borderColor: "#FFFFFF",
   },
   badgePurple: {
-    backgroundColor: "#5B4EF5",
+    backgroundColor: "#18181B",
   },
   badgeText: {
     color: "#FFFFFF",

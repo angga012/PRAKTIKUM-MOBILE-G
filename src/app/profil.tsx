@@ -333,7 +333,7 @@ export default function ProfilScreen() {
                       <Ionicons
                         name="arrow-forward"
                         size={14}
-                        color="#5B4EF5"
+                        color="#18181B"
                       />
                     </Pressable>
                   </View>
@@ -784,7 +784,7 @@ const styles = StyleSheet.create({
   orderStatusLabel: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#5B4EF5",
+    color: "#18181B",
     marginTop: 2,
   },
   inlineLinkBtn: {
@@ -796,12 +796,12 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: 999,
-    backgroundColor: "#F0EEFF",
+    backgroundColor: "#F4F4F5",
   },
   inlineLinkText: {
     fontSize: 12.5,
     fontWeight: "700",
-    color: "#5B4EF5",
+    color: "#18181B",
   },
   errorText: {
     marginTop: 12,

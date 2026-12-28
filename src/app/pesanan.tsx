@@ -60,7 +60,7 @@ export default function PesananScreen() {
           {myOrders.length === 0 ? (
             <View style={styles.emptyCard}>
               <View style={styles.emptyIconCircle}>
-                <Ionicons name="cube-outline" size={34} color="#5B4EF5" />
+                <Ionicons name="cube-outline" size={34} color="#18181B" />
               </View>
               <Text style={styles.emptyTitle}>Belum ada pengajuan sewa</Text>
               <Text style={styles.emptySubtitle}>
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     right: 0,
     height: 240,
     backgroundImage:
-      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(242, 92, 54, 0.28) 0%, rgba(91, 78, 245, 0.14) 48%, rgba(247, 245, 244, 0) 88%)",
+      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(242, 92, 54, 0.22) 0%, rgba(24, 24, 27, 0.1) 48%, rgba(247, 245, 244, 0) 88%)",
   },
   header: {
     marginBottom: 18,
@@ -198,7 +198,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 999,
-    backgroundColor: "#F0EEFF",
+    backgroundColor: "#F4F4F5",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 16,
@@ -221,11 +221,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "#5B4EF5",
+    backgroundColor: "#18181B",
     borderRadius: 999,
     paddingHorizontal: 20,
     paddingVertical: 12,
-    boxShadow: "0px 8px 18px rgba(91, 78, 245, 0.28)",
+    boxShadow: "0px 8px 18px rgba(24, 24, 27, 0.22)",
   },
   exploreBtnText: {
     color: "#FFFFFF",

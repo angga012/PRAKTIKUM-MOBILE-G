@@ -280,13 +280,13 @@ export default function NotificationsScreen() {
                           : "notifications";
                     const iconColor =
                       item.type === "like"
-                        ? "#7B6EF6"
+                        ? "#18181B"
                         : item.type === "rent"
                           ? "#16A34A"
                           : "#18181B";
                     const iconBg =
                       item.type === "like"
-                        ? "#F0EEFF"
+                        ? "#F4F4F5"
                         : item.type === "rent"
                           ? "#ECFDF5"
                           : "#F4F4F5";

@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 
+import FloatingBottomNav from "@/components/FloatingBottomNav";
 import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
@@ -34,19 +35,39 @@ const KATEGORI_LIST = [
 ];
 
 export default function AdminScreen() {
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { isAdmin, session, signOut } = useAuth();
   const { alatList, addAlat, updateAlat, deleteAlat, resetAlat } = useAlat();
   const { pushInAppNotification } = useNotifications();
   const { qrisImage, setQrisImage, pesananList, updateStatusPesanan } =
     useSewa();
 
-  const [activeTab, setActiveTab] = useState<"katalog" | "pesanan">("katalog");
+  const [activeTab, setActiveTab] = useState<"katalog" | "posting" | "pesanan">(
+    tab === "posting" ? "posting" : tab === "pesanan" ? "pesanan" : "katalog",
+  );
+
+  useEffect(() => {
+    if (tab === "posting" || tab === "katalog" || tab === "pesanan") {
+      setActiveTab(tab);
+    }
+  }, [tab]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKategori, setSelectedKategori] = useState("Semua");
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // State form menu Posting Barang untuk disewa
+  const [postNama, setPostNama] = useState("");
+  const [postKategori, setPostKategori] = useState("Peralatan Listrik");
+  const [postHargaSewa, setPostHargaSewa] = useState("");
+  const [postStok, setPostStok] = useState("");
+  const [postDeskripsi, setPostDeskripsi] = useState("");
+  const [postGambar, setPostGambar] = useState("");
+  const [postGambarName, setPostGambarName] = useState("");
+  const [postError, setPostError] = useState<string | null>(null);
+  const [isPosting, setIsPosting] = useState(false);
 
   const [nama, setNama] = useState("");
   const [kategori, setKategori] = useState("Peralatan Listrik");
@@ -119,6 +140,79 @@ export default function AdminScreen() {
     setGambarName(item.gambar ? "Gambar tersimpan" : "");
     setFormError(null);
     setModalVisible(true);
+  }
+
+  async function handlePickPostImage() {
+    try {
+      const picked = await pickImageFile();
+      if (!picked) return;
+      setPostGambarName(picked.name);
+      setPostGambar(picked.uri);
+      setPostError(null);
+    } catch {
+      setPostError("Gagal memilih file gambar.");
+    }
+  }
+
+  function resetPostForm() {
+    setPostNama("");
+    setPostKategori("Peralatan Listrik");
+    setPostHargaSewa("");
+    setPostStok("");
+    setPostDeskripsi("");
+    setPostGambar("");
+    setPostGambarName("");
+    setPostError(null);
+  }
+
+  async function handlePostBarang() {
+    if (isPosting) return;
+    setPostError(null);
+
+    const cleanNama = postNama.trim();
+    const cleanKategori = postKategori.trim() || "Peralatan Kerja";
+    const parsedHarga = Number(postHargaSewa);
+    const parsedStok = Number(postStok);
+    const cleanDeskripsi =
+      postDeskripsi.trim() || "Alat berkualitas dan siap disewa.";
+    const cleanGambar = postGambar.trim();
+
+    if (!cleanNama) {
+      setPostError("Nama barang wajib diisi.");
+      return;
+    }
+    if (!Number.isFinite(parsedHarga) || parsedHarga <= 0) {
+      setPostError("Harga sewa per hari harus lebih dari 0.");
+      return;
+    }
+    if (!Number.isInteger(parsedStok) || parsedStok < 1) {
+      setPostError("Stok barang minimal 1 unit untuk diposting.");
+      return;
+    }
+    if (!cleanGambar) {
+      setPostError("Silakan pilih foto barang atau masukkan URL gambar.");
+      return;
+    }
+
+    setIsPosting(true);
+    try {
+      await addAlat({
+        nama: cleanNama,
+        kategori: cleanKategori,
+        hargaSewa: parsedHarga,
+        stok: parsedStok,
+        deskripsi: cleanDeskripsi,
+        gambar: cleanGambar,
+      });
+
+      resetPostForm();
+      setActiveTab("katalog");
+      setFeedback(`Barang "${cleanNama}" berhasil diposting untuk disewa!`);
+    } catch {
+      setPostError("Gagal memposting barang.");
+    } finally {
+      setIsPosting(false);
+    }
   }
 
   async function handlePickImage() {
@@ -345,7 +439,24 @@ export default function AdminScreen() {
                     activeTab === "katalog" && styles.tabBtnTextActive,
                   ]}
                 >
-                  Katalog Alat
+                  Katalog ({alatList.length})
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setActiveTab("posting")}
+                style={[
+                  styles.tabBtn,
+                  activeTab === "posting" && styles.tabBtnActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    activeTab === "posting" && styles.tabBtnTextActive,
+                  ]}
+                >
+                  Posting Barang
                 </Text>
               </Pressable>
 
@@ -362,7 +473,7 @@ export default function AdminScreen() {
                     activeTab === "pesanan" && styles.tabBtnTextActive,
                   ]}
                 >
-                  Pesanan & QRIS ({pesananList.length})
+                  Pesanan ({pesananList.length})
                 </Text>
               </Pressable>
             </View>
@@ -381,19 +492,217 @@ export default function AdminScreen() {
               </View>
             )}
 
-            {activeTab === "katalog" ? (
+            {activeTab === "posting" ? (
+              <View style={styles.postCard}>
+                <View style={styles.postHeader}>
+                  <View style={styles.postIconBox}>
+                    <Ionicons
+                      name="pricetag-outline"
+                      size={20}
+                      color="#18181B"
+                    />
+                  </View>
+                  <View style={styles.postHeaderText}>
+                    <Text style={styles.sectionTitle}>
+                      Posting Barang untuk Disewa
+                    </Text>
+                    <Text style={styles.qrisSub}>
+                      Barang yang diposting akan langsung muncul di Beranda
+                      pengguna.
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={styles.inputLabel}>Nama Barang *</Text>
+                <TextInput
+                  value={postNama}
+                  onChangeText={setPostNama}
+                  placeholder="Contoh: Mesin Bor Bosch GSB 550"
+                  placeholderTextColor="#94A3B8"
+                  style={styles.input}
+                />
+
+                <Text style={styles.inputLabel}>Kategori Barang *</Text>
+                <View style={styles.postCategoryRow}>
+                  {KATEGORI_LIST.filter((kat) => kat !== "Semua").map(
+                    (kat) => {
+                      const selected = postKategori === kat;
+                      return (
+                        <Pressable
+                          key={kat}
+                          onPress={() => setPostKategori(kat)}
+                          style={[
+                            styles.filterChip,
+                            selected && styles.filterChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.filterChipText,
+                              selected && styles.filterChipTextActive,
+                            ]}
+                          >
+                            {kat}
+                          </Text>
+                        </Pressable>
+                      );
+                    },
+                  )}
+                </View>
+                <TextInput
+                  value={postKategori}
+                  onChangeText={setPostKategori}
+                  placeholder="Atau ketik kategori lainnya..."
+                  placeholderTextColor="#94A3B8"
+                  style={[styles.input, { marginTop: 8 }]}
+                />
+
+                <View style={styles.rowTwo}>
+                  <View style={styles.halfCol}>
+                    <Text style={styles.inputLabel}>
+                      Harga Sewa (Rp / hari) *
+                    </Text>
+                    <TextInput
+                      value={postHargaSewa}
+                      onChangeText={setPostHargaSewa}
+                      keyboardType="numeric"
+                      placeholder="50000"
+                      placeholderTextColor="#94A3B8"
+                      style={styles.input}
+                    />
+                  </View>
+
+                  <View style={styles.halfCol}>
+                    <Text style={styles.inputLabel}>Stok Unit *</Text>
+                    <TextInput
+                      value={postStok}
+                      onChangeText={setPostStok}
+                      keyboardType="numeric"
+                      placeholder="5"
+                      placeholderTextColor="#94A3B8"
+                      style={styles.input}
+                    />
+                  </View>
+                </View>
+
+                <Text style={styles.inputLabel}>Foto Barang *</Text>
+                <View style={styles.uploadBox}>
+                  {postGambar ? (
+                    <Image
+                      source={{ uri: postGambar }}
+                      style={styles.uploadPreview}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View style={styles.uploadPlaceholder}>
+                      <Ionicons
+                        name="image-outline"
+                        size={26}
+                        color="#64748B"
+                      />
+                    </View>
+                  )}
+
+                  <View style={styles.uploadInfo}>
+                    <Text numberOfLines={1} style={styles.uploadFileName}>
+                      {postGambarName ||
+                        (postGambar ? "URL gambar terisi" : "Belum ada foto")}
+                    </Text>
+                    <View style={styles.uploadActions}>
+                      <Pressable
+                        onPress={() => void handlePickPostImage()}
+                        style={styles.uploadBtn}
+                      >
+                        <Ionicons
+                          name="cloud-upload-outline"
+                          size={15}
+                          color="#18181B"
+                        />
+                        <Text style={styles.uploadBtnText}>
+                          {postGambar ? "Ganti Foto" : "Pilih Foto"}
+                        </Text>
+                      </Pressable>
+                      {!!postGambar && (
+                        <Pressable
+                          onPress={() => {
+                            setPostGambar("");
+                            setPostGambarName("");
+                          }}
+                          style={styles.clearUploadBtn}
+                        >
+                          <Text style={styles.clearUploadText}>Hapus</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                </View>
+
+                <Text style={styles.inputLabel}>
+                  Atau Masukkan URL Gambar (Opsional)
+                </Text>
+                <TextInput
+                  value={postGambar}
+                  onChangeText={(text) => {
+                    setPostGambar(text);
+                    if (!text) setPostGambarName("");
+                  }}
+                  placeholder="https://..."
+                  placeholderTextColor="#94A3B8"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.input}
+                />
+
+                <Text style={styles.inputLabel}>Deskripsi Barang</Text>
+                <TextInput
+                  value={postDeskripsi}
+                  onChangeText={setPostDeskripsi}
+                  multiline
+                  numberOfLines={3}
+                  placeholder="Jelaskan kondisi, spesifikasi, dan kelengkapan barang..."
+                  placeholderTextColor="#94A3B8"
+                  style={[styles.input, styles.textArea]}
+                />
+
+                {postError && <Text style={styles.errorText}>{postError}</Text>}
+
+                <View style={styles.postActions}>
+                  <Pressable
+                    onPress={resetPostForm}
+                    style={styles.postResetBtn}
+                  >
+                    <Text style={styles.resetButtonText}>Reset</Text>
+                  </Pressable>
+
+                  <Pressable
+                    disabled={isPosting}
+                    onPress={() => void handlePostBarang()}
+                    style={[styles.postSubmitBtn, isPosting && styles.muted]}
+                  >
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.primaryButtonText}>
+                      {isPosting ? "Memposting..." : "Posting Barang"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : activeTab === "katalog" ? (
               <>
             <View style={styles.actionRow}>
               <Pressable
                 accessibilityRole="button"
-                onPress={openAddModal}
+                onPress={() => setActiveTab("posting")}
                 style={({ pressed }) => [
                   styles.addButton,
                   pressed && styles.muted,
                 ]}
               >
                 <Ionicons name="add-circle-outline" size={20} color="#FFFFFF" />
-                <Text style={styles.addButtonText}>Tambahkan</Text>
+                <Text style={styles.addButtonText}>Posting Barang</Text>
               </Pressable>
 
               <Pressable
@@ -850,6 +1159,9 @@ export default function AdminScreen() {
             </View>
           </View>
         </Modal>
+        <FloatingBottomNav
+          activeTab={activeTab === "posting" ? "posting" : undefined}
+        />
       </View>
     </View>
   );
@@ -919,7 +1231,7 @@ const styles = StyleSheet.create({
     color: "#18181B",
   },
   scrollContent: {
-    paddingBottom: 40,
+    paddingBottom: 112,
   },
   content: {
     width: "100%",
@@ -1527,5 +1839,62 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     color: "#065F46",
+  },
+  postCard: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+  },
+  postHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 8,
+  },
+  postIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  postHeaderText: {
+    flex: 1,
+  },
+  postCategoryRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 2,
+  },
+  postActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 18,
+  },
+  postResetBtn: {
+    height: 46,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#D4D4D8",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  postSubmitBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: "#18181B",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
   },
 });

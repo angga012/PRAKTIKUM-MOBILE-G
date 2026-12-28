@@ -94,7 +94,7 @@ export default function DisukaiScreen() {
 
           <View style={styles.summaryPill}>
             <View style={styles.summaryIconBox}>
-              <Ionicons name="heart" size={18} color="#5B4EF5" />
+              <Ionicons name="heart" size={18} color="#18181B" />
             </View>
             <View style={styles.summaryTextWrap}>
               <Text style={styles.summaryCount}>
@@ -109,24 +109,13 @@ export default function DisukaiScreen() {
           {totalLikedCount === 0 ? (
             <View style={styles.emptyCard}>
               <View style={styles.emptyIconCircle}>
-                <Ionicons name="heart-outline" size={34} color="#5B4EF5" />
+                <Ionicons name="heart-outline" size={34} color="#18181B" />
               </View>
               <Text style={styles.emptyTitle}>Belum ada barang disukai</Text>
               <Text style={styles.emptySubtitle}>
                 Tekan ikon hati pada kartu alat di Beranda untuk menyimpannya di
                 daftar favoritmu.
               </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.replace("/")}
-                style={({ pressed }) => [
-                  styles.exploreBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.exploreBtnText}>Jelajahi Alat</Text>
-                <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-              </Pressable>
             </View>
           ) : (
             <>
@@ -194,7 +183,7 @@ export default function DisukaiScreen() {
                               <Ionicons
                                 name="heart"
                                 size={18}
-                                color="#7B6EF6"
+                                color="#18181B"
                               />
                             </Pressable>
                           </View>
@@ -259,7 +248,7 @@ const styles = StyleSheet.create({
     right: 0,
     height: 260,
     backgroundImage:
-      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(123, 110, 246, 0.34) 0%, rgba(242, 92, 54, 0.24) 45%, rgba(247, 245, 244, 0) 88%)",
+      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(24, 24, 27, 0.12) 0%, rgba(242, 92, 54, 0.18) 45%, rgba(247, 245, 244, 0) 88%)",
   },
   header: {
     flexDirection: "row",
@@ -274,7 +263,7 @@ const styles = StyleSheet.create({
   eyebrow: {
     fontSize: 12.5,
     fontWeight: "600",
-    color: "#5B4EF5",
+    color: "#18181B",
     marginBottom: 3,
   },
   title: {
@@ -320,7 +309,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 14,
-    backgroundColor: "#F0EEFF",
+    backgroundColor: "#F4F4F5",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -351,7 +340,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 999,
-    backgroundColor: "#F0EEFF",
+    backgroundColor: "#F4F4F5",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 16,
@@ -368,22 +357,6 @@ const styles = StyleSheet.create({
     color: "#71717A",
     textAlign: "center",
     maxWidth: 320,
-    marginBottom: 20,
-  },
-  exploreBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#5B4EF5",
-    borderRadius: 999,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    boxShadow: "0px 8px 18px rgba(91, 78, 245, 0.28)",
-  },
-  exploreBtnText: {
-    color: "#FFFFFF",
-    fontSize: 13.5,
-    fontWeight: "700",
   },
   section: {
     marginBottom: 24,
@@ -402,7 +375,7 @@ const styles = StyleSheet.create({
   sectionCount: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#5B4EF5",
+    color: "#18181B",
   },
   grid: {
     flexDirection: "row",
@@ -465,10 +438,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: "#F0EEFF",
+    backgroundColor: "#F4F4F5",
   },
   apiBadgeText: {
-    color: "#5B4EF5",
+    color: "#18181B",
     fontSize: 10,
     fontWeight: "700",
   },
