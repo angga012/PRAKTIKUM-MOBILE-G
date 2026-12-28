@@ -1,3 +1,4 @@
+import type { Alat } from "../Types/alat";
 import type {
   ApiTool,
   WikipediaToolPage,
@@ -13,6 +14,41 @@ const TOOL_TITLES_IN_INDONESIAN: Record<string, string> = {
   Ladder: "Tangga Aluminium",
   Drill: "Bor Tangan",
 };
+
+const API_TOOL_META: Record<
+  string,
+  { kategori: string; hargaSewa: number; stok: number }
+> = {
+  Palu: { kategori: "Peralatan Kerja", hargaSewa: 25000, stok: 5 },
+  "Gergaji Sirkular": {
+    kategori: "Peralatan Listrik",
+    hargaSewa: 75000,
+    stok: 3,
+  },
+  "Tangga Aluminium": {
+    kategori: "Peralatan Kerja",
+    hargaSewa: 45000,
+    stok: 4,
+  },
+  "Bor Tangan": { kategori: "Peralatan Listrik", hargaSewa: 55000, stok: 6 },
+};
+
+export function mapApiToolToAlat(tool: ApiTool): Alat {
+  const meta = API_TOOL_META[tool.title] ?? {
+    kategori: "Peralatan Kerja",
+    hargaSewa: 35000,
+    stok: 3,
+  };
+  return {
+    id: tool.id,
+    nama: tool.title,
+    kategori: meta.kategori,
+    hargaSewa: meta.hargaSewa,
+    stok: meta.stok,
+    deskripsi: tool.description,
+    gambar: tool.thumbnail,
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

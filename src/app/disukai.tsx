@@ -1,5 +1,4 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Image } from "expo-image";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useMemo } from "react";
@@ -16,6 +15,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import AlatCard from "@/components/AlatCard";
 import FloatingBottomNav from "@/components/FloatingBottomNav";
+import { mapApiToolToAlat } from "@/Data/api";
+import type { ApiTool } from "@/Types/api";
 import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useFavorites } from "@/contexts/FavoritesContext";
@@ -55,6 +56,23 @@ export default function DisukaiScreen() {
     router.replace({
       pathname: "/detail",
       params: { id: id.toString() },
+    });
+  };
+
+  const handleApiDetail = (raw: ApiTool) => {
+    const mapped = mapApiToolToAlat(raw);
+    router.replace({
+      pathname: "/detail",
+      params: {
+        id: String(mapped.id),
+        source: "api",
+        nama: mapped.nama,
+        kategori: mapped.kategori,
+        hargaSewa: String(mapped.hargaSewa),
+        stok: String(mapped.stok),
+        deskripsi: mapped.deskripsi,
+        gambar: mapped.gambar,
+      },
     });
   };
 
@@ -158,54 +176,22 @@ export default function DisukaiScreen() {
                   </View>
 
                   <View style={styles.grid}>
-                    {likedApiTools.map((alat) => (
-                      <View
-                        key={alat.id}
-                        style={[styles.gridItem, { width: itemWidth }]}
-                      >
-                        <View style={styles.apiCard}>
-                          <View style={styles.apiImageWrap}>
-                            <Image
-                              source={{ uri: alat.thumbnail }}
-                              style={styles.apiImage}
-                              contentFit="cover"
-                              transition={200}
-                            />
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel={`Hapus ${alat.title} dari disukai`}
-                              onPress={() => void toggleApiToolLike(alat)}
-                              style={({ pressed }) => [
-                                styles.likeButton,
-                                pressed && styles.likeButtonPressed,
-                              ]}
-                            >
-                              <Ionicons
-                                name="heart"
-                                size={18}
-                                color="#18181B"
-                              />
-                            </Pressable>
-                          </View>
-                          <View style={styles.apiInfo}>
-                            <Text numberOfLines={2} style={styles.apiTitle}>
-                              {alat.title}
-                            </Text>
-                            <View style={styles.apiBadge}>
-                              <Text style={styles.apiBadgeText}>
-                                Alat bangunan
-                              </Text>
-                            </View>
-                            <Text
-                              numberOfLines={3}
-                              style={styles.apiDescription}
-                            >
-                              {alat.description}
-                            </Text>
-                          </View>
+                    {likedApiTools.map((raw) => {
+                      const mapped = mapApiToolToAlat(raw);
+                      return (
+                        <View
+                          key={raw.id}
+                          style={[styles.gridItem, { width: itemWidth }]}
+                        >
+                          <AlatCard
+                            alat={mapped}
+                            isLiked
+                            onToggleLike={() => void toggleApiToolLike(raw)}
+                            onPress={() => handleApiDetail(raw)}
+                          />
                         </View>
-                      </View>
-                    ))}
+                      );
+                    })}
                   </View>
                 </View>
               )}

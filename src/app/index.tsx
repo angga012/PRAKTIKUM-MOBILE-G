@@ -22,7 +22,7 @@ import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
 import { useFavorites } from "../contexts/FavoritesContext";
 import { useNotifications } from "../contexts/NotificationContext";
-import { getApiTools } from "../Data/api";
+import { getApiTools, mapApiToolToAlat } from "../Data/api";
 import { styles } from "../Styles/styles";
 import type { ApiTool } from "../Types/api";
 
@@ -59,14 +59,6 @@ function getInitials(name: string): string {
   if (parts.length === 0) return "U";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-}
-
-function getApiToolCategory(title: string): string {
-  const normalized = title.toLowerCase();
-  if (normalized.includes("bor") || normalized.includes("gergaji")) {
-    return "Peralatan Listrik";
-  }
-  return "Peralatan Kerja";
 }
 
 export default function HomeScreen() {
@@ -138,18 +130,31 @@ export default function HomeScreen() {
 
   const filteredApiAlat = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return alatApi.filter((item) => {
-      const category = getApiToolCategory(item.title);
-      const matchCategory =
-        selectedCategory === "Semua" || category === selectedCategory;
-      const matchQuery =
-        !q ||
-        item.title.toLowerCase().includes(q) ||
-        category.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q);
-      return matchCategory && matchQuery;
-    });
-  }, [alatApi, searchQuery, selectedCategory]);
+    const mapped = alatApi
+      .map((item) => ({ raw: item, alat: mapApiToolToAlat(item) }))
+      .filter(({ alat }) => {
+        const matchCategory =
+          selectedCategory === "Semua" || alat.kategori === selectedCategory;
+        const matchStock = !onlyAvailable || alat.stok > 0;
+        const matchQuery =
+          !q ||
+          alat.nama.toLowerCase().includes(q) ||
+          alat.kategori.toLowerCase().includes(q) ||
+          alat.deskripsi.toLowerCase().includes(q);
+        return matchCategory && matchStock && matchQuery;
+      });
+
+    if (sortOption === "priceAsc") {
+      return [...mapped].sort((a, b) => a.alat.hargaSewa - b.alat.hargaSewa);
+    }
+    if (sortOption === "priceDesc") {
+      return [...mapped].sort((a, b) => b.alat.hargaSewa - a.alat.hargaSewa);
+    }
+    if (sortOption === "stockDesc") {
+      return [...mapped].sort((a, b) => b.alat.stok - a.alat.stok);
+    }
+    return mapped;
+  }, [alatApi, onlyAvailable, searchQuery, selectedCategory, sortOption]);
 
   const totalDisplayedCount = filteredAlat.length + filteredApiAlat.length;
   const hasActiveFilter =
@@ -195,6 +200,23 @@ export default function HomeScreen() {
       pathname: "/detail",
       params: {
         id: id.toString(),
+      },
+    });
+  };
+
+  const handleApiDetail = (raw: ApiTool) => {
+    const mapped = mapApiToolToAlat(raw);
+    router.replace({
+      pathname: "/detail",
+      params: {
+        id: String(mapped.id),
+        source: "api",
+        nama: mapped.nama,
+        kategori: mapped.kategori,
+        hargaSewa: String(mapped.hargaSewa),
+        stok: String(mapped.stok),
+        deskripsi: mapped.deskripsi,
+        gambar: mapped.gambar,
       },
     });
   };
@@ -470,68 +492,17 @@ export default function HomeScreen() {
                     </View>
                   ))}
 
-                  {filteredApiAlat.map((alat) => (
+                  {filteredApiAlat.map(({ raw, alat }) => (
                     <View
                       key={`api-${alat.id}`}
                       style={[styles.alatItem, { width: itemWidth }]}
                     >
-                      <View style={homeStyles.productCard}>
-                        <View style={homeStyles.productImageWrap}>
-                          <Image
-                            source={{ uri: alat.thumbnail }}
-                            style={homeStyles.productImage}
-                            contentFit="cover"
-                            transition={200}
-                            accessibilityLabel={`Gambar ${alat.title}`}
-                          />
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={
-                              isApiToolLiked(alat.id)
-                                ? `Hapus ${alat.title} dari disukai`
-                                : `Sukai ${alat.title}`
-                            }
-                            accessibilityState={{
-                              selected: isApiToolLiked(alat.id),
-                            }}
-                            onPress={() => void toggleApiToolLike(alat)}
-                            hitSlop={6}
-                            style={({ pressed }) => [
-                              homeStyles.apiLikeButton,
-                              pressed && homeStyles.apiLikeButtonPressed,
-                            ]}
-                          >
-                            <Ionicons
-                              name={
-                                isApiToolLiked(alat.id)
-                                  ? "heart"
-                                  : "heart-outline"
-                              }
-                              size={18}
-                              color="#18181B"
-                            />
-                          </Pressable>
-                        </View>
-                        <View style={homeStyles.productInfo}>
-                          <Text
-                            numberOfLines={2}
-                            style={homeStyles.productTitle}
-                          >
-                            {alat.title}
-                          </Text>
-                          <View style={homeStyles.categoryBadge}>
-                            <Text style={homeStyles.productCategory}>
-                              {getApiToolCategory(alat.title)}
-                            </Text>
-                          </View>
-                          <Text
-                            numberOfLines={3}
-                            style={homeStyles.productDescription}
-                          >
-                            {alat.description}
-                          </Text>
-                        </View>
-                      </View>
+                      <AlatCard
+                        alat={alat}
+                        isLiked={isApiToolLiked(raw.id)}
+                        onToggleLike={() => void toggleApiToolLike(raw)}
+                        onPress={() => handleApiDetail(raw)}
+                      />
                     </View>
                   ))}
                 </View>
