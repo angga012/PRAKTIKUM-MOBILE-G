@@ -5,7 +5,7 @@ const isWeb = Platform.OS === "web";
 export const styles = StyleSheet.create({
   outerContainer: {
     flex: 1,
-    backgroundColor: isWeb ? "#F1F5F9" : "#F8FAFC",
+    backgroundColor: "#F7F5F4",
     alignItems: "center",
   },
 
@@ -13,7 +13,7 @@ export const styles = StyleSheet.create({
     flex: 1,
     width: "100%",
     maxWidth: isWeb ? 1600 : 900,
-    backgroundColor: "#F8FAFC",
+    backgroundColor: "#F7F5F4",
     alignSelf: "center",
     overflow: "hidden",
   },
@@ -22,123 +22,73 @@ export const styles = StyleSheet.create({
     width: "100%",
     maxWidth: isWeb ? 1450 : 900,
     alignSelf: "center",
-    paddingTop: isWeb ? 36 : 24,
     paddingHorizontal: isWeb ? 32 : 16,
-    paddingBottom: 124,
+    paddingBottom: 112,
   },
 
   topHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 24,
-    gap: 16,
+    marginBottom: 18,
+    gap: 12,
   },
 
   greeting: {
-    fontSize: 14,
-    color: "#64748B",
-    marginBottom: 6,
+    fontSize: 13,
+    color: "rgba(255, 255, 255, 0.88)",
+    fontWeight: "500",
+    marginBottom: 2,
   },
 
   welcome: {
-    fontSize: isWeb ? 26 : 20,
-    fontWeight: "700",
-    color: "#172033",
-    maxWidth: 520,
-    lineHeight: isWeb ? 34 : 27,
-  },
-
-  headerIcon: {
-    width: 50,
-    height: 50,
-    borderRadius: 16,
-    backgroundColor: "#EFF6FF",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#DBEAFE",
-  },
-
-  banner: {
-    backgroundColor: "#1D4ED8",
-    borderRadius: 22,
-    padding: isWeb ? 30 : 20,
-    minHeight: isWeb ? 176 : 140,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 22,
-    overflow: "hidden",
-  },
-
-  bannerText: {
-    flex: 1,
-    paddingRight: isWeb ? 24 : 14,
-  },
-
-  bannerTitle: {
-    fontSize: isWeb ? 28 : 21,
+    fontSize: isWeb ? 22 : 18,
     fontWeight: "700",
     color: "#FFFFFF",
-    marginBottom: 8,
-  },
-
-  bannerSubtitle: {
-    fontSize: isWeb ? 15 : 12,
-    lineHeight: isWeb ? 23 : 19,
-    color: "#DBEAFE",
-    maxWidth: 500,
-  },
-
-  bannerIcon: {
-    width: isWeb ? 82 : 62,
-    height: isWeb ? 82 : 62,
-    borderRadius: 22,
-    backgroundColor: "#3B82F6",
-    justifyContent: "center",
-    alignItems: "center",
+    lineHeight: isWeb ? 28 : 23,
   },
 
   summaryRow: {
     flexDirection: "row",
     gap: 12,
-    marginBottom: 32,
+    marginTop: 22,
+    marginBottom: 24,
   },
 
   summaryCard: {
     flex: 1,
     minWidth: 0,
     backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: isWeb ? 18 : 12,
+    borderRadius: 18,
+    padding: isWeb ? 16 : 12,
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 6px 16px rgba(24, 24, 27, 0.04)",
   },
 
   summaryIcon: {
-    width: isWeb ? 42 : 36,
-    height: isWeb ? 42 : 36,
+    width: isWeb ? 42 : 38,
+    height: isWeb ? 42 : 38,
     borderRadius: 12,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#FFF2EE",
     justifyContent: "center",
     alignItems: "center",
     marginRight: isWeb ? 12 : 10,
     borderWidth: 1,
-    borderColor: "#DBEAFE",
+    borderColor: "#FFDAD0",
   },
 
   summaryNumber: {
     fontSize: isWeb ? 16 : 14,
-    fontWeight: "700",
-    color: "#172033",
+    fontWeight: "800",
+    color: "#18181B",
   },
 
   summaryLabel: {
     fontSize: 11,
-    color: "#64748B",
+    color: "#71717A",
     marginTop: 2,
   },
 
@@ -147,25 +97,26 @@ export const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "flex-end",
     gap: 12,
-    marginBottom: 16,
+    marginBottom: 14,
   },
 
   sectionTitle: {
-    fontSize: isWeb ? 24 : 20,
-    fontWeight: "700",
-    color: "#172033",
+    fontSize: isWeb ? 22 : 19,
+    fontWeight: "800",
+    color: "#18181B",
+    letterSpacing: -0.3,
   },
 
   sectionSubtitle: {
     fontSize: 12,
-    color: "#64748B",
-    marginTop: 4,
+    color: "#71717A",
+    marginTop: 3,
   },
 
   totalAlat: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#E8502C",
     marginBottom: 2,
   },
 
@@ -173,33 +124,34 @@ export const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
-    rowGap: 16,
+    rowGap: 14,
   },
 
   alatItem: {
     width: "48.5%",
-    marginBottom: 4,
+    marginBottom: 2,
   },
 
   bottomNav: {
     position: "absolute",
     bottom: 0,
     width: "100%",
-    maxWidth: isWeb ? 1540 : 1540,
-    height: 76,
-    backgroundColor: "#FFFFFF",
+    maxWidth: isWeb ? 1600 : 900,
+    minHeight: 70,
+    backgroundColor: "rgba(255, 255, 255, 0.96)",
     borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
+    borderTopColor: "rgba(24, 24, 27, 0.08)",
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    gap: isWeb ? 120 : 12,
+    gap: isWeb ? 120 : 28,
     alignSelf: "center",
+    boxShadow: "0px -4px 18px rgba(24, 24, 27, 0.05)",
   },
 
   navItem: {
-    width: 88,
-    height: 58,
+    minWidth: 92,
+    height: 52,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -207,13 +159,14 @@ export const styles = StyleSheet.create({
   navActive: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#18181B",
     marginTop: 3,
   },
 
   navText: {
     fontSize: 11,
-    color: "#64748B",
+    fontWeight: "500",
+    color: "#71717A",
     marginTop: 3,
   },
 });

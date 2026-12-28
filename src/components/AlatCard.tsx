@@ -1,29 +1,52 @@
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  Image,
-} from 'react-native';
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { Image } from "expo-image";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { Alat } from '../Types/alat';
+import type { Alat } from "../Types/alat";
 
 type AlatCardProps = {
   alat: Alat;
   onPress: () => void;
 };
 
-export default function AlatCard({
-  alat,
-  onPress,
-}: AlatCardProps) {
+export default function AlatCard({ alat, onPress }: AlatCardProps) {
+  const tersedia = alat.stok > 0;
+
   return (
-    <View style={styles.card}>
-      <Image
-        source={{ uri: alat.gambar }}
-        style={styles.gambar}
-        resizeMode="contain"
-      />
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+    >
+      <View style={styles.imageWrap}>
+        <Image
+          source={{ uri: alat.gambar }}
+          style={styles.gambar}
+          contentFit="contain"
+          transition={200}
+        />
+        <View
+          style={[
+            styles.stockPill,
+            !tersedia && styles.stockPillEmpty,
+          ]}
+        >
+          <View
+            style={[
+              styles.stockDot,
+              !tersedia && styles.stockDotEmpty,
+            ]}
+          />
+          <Text
+            style={[
+              styles.stockText,
+              !tersedia && styles.stockTextEmpty,
+            ]}
+          >
+            {tersedia ? `${alat.stok} siap` : "Habis"}
+          </Text>
+        </View>
+      </View>
 
       <Text style={styles.nama} numberOfLines={1}>
         {alat.nama}
@@ -33,123 +56,123 @@ export default function AlatCard({
         {alat.kategori}
       </Text>
 
-      <View style={styles.priceContainer}>
-        <Text style={styles.priceLabel}>Mulai dari</Text>
-
+      <View style={styles.priceRow}>
         <Text style={styles.harga}>
-          Rp {alat.hargaSewa.toLocaleString('id-ID')}
+          Rp {alat.hargaSewa.toLocaleString("id-ID")}
         </Text>
-
         <Text style={styles.perHari}>/hari</Text>
       </View>
 
-      <View style={styles.stockBox}>
-        <View style={styles.stockDot} />
-
-        <Text style={styles.stockText}>{alat.stok} tersedia</Text>
-      </View>
-
-      <Pressable
-        accessibilityRole="button"
-        style={styles.button}
-        onPress={onPress}
-      >
+      <View style={styles.button}>
         <Text style={styles.buttonText}>Lihat Detail</Text>
-      </Pressable>
-    </View>
+        <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
+      </View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 11,
-    marginBottom: 16,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 8px 20px rgba(24, 24, 27, 0.05)",
     elevation: 2,
   },
-
+  cardPressed: {
+    opacity: 0.92,
+    transform: [{ scale: 0.985 }],
+  },
+  imageWrap: {
+    position: "relative",
+    width: "100%",
+    height: 144,
+    borderRadius: 14,
+    backgroundColor: "#F7F5F4",
+    marginBottom: 10,
+    overflow: "hidden",
+    justifyContent: "center",
+    alignItems: "center",
+  },
   gambar: {
-    width: '100%',
-    height: 150,
-    borderRadius: 13,
-    marginBottom: 12,
-    backgroundColor: '#F8FAFC',
+    width: "100%",
+    height: "100%",
   },
-
-  nama: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#172033',
-  },
-
-  kategori: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 4,
-  },
-
-  priceContainer: {
-    marginTop: 11,
-  },
-
-  priceLabel: {
-    fontSize: 10,
-    color: '#94A3B8',
-  },
-
-  harga: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#2563EB',
-    marginTop: 1,
-  },
-
-  perHari: {
-    fontSize: 10,
-    color: '#64748B',
-    marginTop: 1,
-  },
-
-  stockBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F0FDF4',
-    borderRadius: 8,
-    paddingVertical: 6,
+  stockPill: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.94)",
+    borderRadius: 999,
+    paddingVertical: 4,
     paddingHorizontal: 8,
-    alignSelf: 'flex-start',
-    marginTop: 10,
+    borderWidth: 1,
+    borderColor: "rgba(22, 163, 74, 0.18)",
   },
-
+  stockPillEmpty: {
+    borderColor: "rgba(220, 38, 38, 0.2)",
+  },
   stockDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#22C55E',
-    marginRight: 6,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#16A34A",
+    marginRight: 5,
   },
-
+  stockDotEmpty: {
+    backgroundColor: "#DC2626",
+  },
   stockText: {
     fontSize: 10,
-    color: '#15803D',
-    fontWeight: '600',
+    color: "#15803D",
+    fontWeight: "700",
   },
-
+  stockTextEmpty: {
+    color: "#B91C1C",
+  },
+  nama: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  kategori: {
+    fontSize: 11,
+    color: "#71717A",
+    marginTop: 3,
+  },
+  priceRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    marginTop: 8,
+    gap: 2,
+  },
+  harga: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#E8502C",
+  },
+  perHari: {
+    fontSize: 10,
+    color: "#71717A",
+    fontWeight: "500",
+  },
   button: {
     height: 38,
-    backgroundColor: '#2563EB',
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 11,
+    backgroundColor: "#18181B",
+    borderRadius: 999,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 12,
   },
-
   buttonText: {
-    color: '#FFFFFF',
+    color: "#FFFFFF",
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
   },
 });
