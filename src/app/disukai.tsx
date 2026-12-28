@@ -136,66 +136,40 @@ export default function DisukaiScreen() {
               </Text>
             </View>
           ) : (
-            <>
-              {likedAlatList.length > 0 && (
-                <View style={styles.section}>
-                  <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>Katalog Sewa</Text>
-                    <Text style={styles.sectionCount}>
-                      {likedAlatList.length} alat
-                    </Text>
+            <View style={styles.section}>
+              <View style={styles.grid}>
+                {likedAlatList.map((alat) => (
+                  <View
+                    key={`alat-${alat.id}`}
+                    style={[styles.gridItem, { width: itemWidth }]}
+                  >
+                    <AlatCard
+                      alat={alat}
+                      isLiked
+                      onToggleLike={() => void toggleAlatLike(alat.id)}
+                      onPress={() => handleDetail(alat.id)}
+                    />
                   </View>
+                ))}
 
-                  <View style={styles.grid}>
-                    {likedAlatList.map((alat) => (
-                      <View
-                        key={alat.id}
-                        style={[styles.gridItem, { width: itemWidth }]}
-                      >
-                        <AlatCard
-                          alat={alat}
-                          isLiked
-                          onToggleLike={() => void toggleAlatLike(alat.id)}
-                          onPress={() => handleDetail(alat.id)}
-                        />
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              )}
-
-              {likedApiTools.length > 0 && (
-                <View style={styles.section}>
-                  <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>
-                      Referensi Alat (API)
-                    </Text>
-                    <Text style={styles.sectionCount}>
-                      {likedApiTools.length} alat
-                    </Text>
-                  </View>
-
-                  <View style={styles.grid}>
-                    {likedApiTools.map((raw) => {
-                      const mapped = mapApiToolToAlat(raw);
-                      return (
-                        <View
-                          key={raw.id}
-                          style={[styles.gridItem, { width: itemWidth }]}
-                        >
-                          <AlatCard
-                            alat={mapped}
-                            isLiked
-                            onToggleLike={() => void toggleApiToolLike(raw)}
-                            onPress={() => handleApiDetail(raw)}
-                          />
-                        </View>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-            </>
+                {likedApiTools.map((raw) => {
+                  const mapped = mapApiToolToAlat(raw);
+                  return (
+                    <View
+                      key={`api-${raw.id}`}
+                      style={[styles.gridItem, { width: itemWidth }]}
+                    >
+                      <AlatCard
+                        alat={mapped}
+                        isLiked
+                        onToggleLike={() => void toggleApiToolLike(raw)}
+                        onPress={() => handleApiDetail(raw)}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
           )}
         </ScrollView>
 

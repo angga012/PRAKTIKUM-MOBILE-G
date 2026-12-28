@@ -300,6 +300,10 @@ export default function DetailScreen() {
       setFormError("Durasi sewa minimal 1 hari.");
       return;
     }
+    if (!buktiBayar.trim()) {
+      setFormError("Bukti pembayaran wajib diunggah.");
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -312,7 +316,7 @@ export default function DetailScreen() {
         jumlah: qty,
         hari: days,
         totalHarga: alat.hargaSewa * qty * days,
-        buktiBayar: buktiBayar || undefined,
+        buktiBayar: buktiBayar.trim(),
       });
 
       if (!isApiItem) {
@@ -951,7 +955,7 @@ export default function DetailScreen() {
                 )}
 
                 <Text style={styles.inputLabel}>
-                  Upload Bukti Pembayaran (Opsional)
+                  Upload Bukti Pembayaran *
                 </Text>
                 <View style={styles.uploadRow}>
                   <Pressable
