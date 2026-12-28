@@ -234,7 +234,7 @@ const styles = StyleSheet.create({
     right: 0,
     height: 260,
     backgroundImage:
-      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(24, 24, 27, 0.12) 0%, rgba(242, 92, 54, 0.18) 45%, rgba(247, 245, 244, 0) 88%)",
+      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(24, 24, 27, 0.14) 0%, rgba(24, 24, 27, 0.06) 45%, rgba(247, 245, 244, 0) 88%)",
   },
   header: {
     flexDirection: "row",

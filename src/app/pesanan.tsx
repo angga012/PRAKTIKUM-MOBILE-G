@@ -22,7 +22,7 @@ function getStatusBadgeColors(status: StatusSewa): {
   if (status === "Ditolak") {
     return { bg: "#FEF2F2", text: "#B91C1C" };
   }
-  return { bg: "#FFF7ED", text: "#C2410C" };
+  return { bg: "#F4F4F5", text: "#18181B" };
 }
 
 export default function PesananScreen() {
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     right: 0,
     height: 240,
     backgroundImage:
-      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(242, 92, 54, 0.22) 0%, rgba(24, 24, 27, 0.1) 48%, rgba(247, 245, 244, 0) 88%)",
+      "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(24, 24, 27, 0.14) 0%, rgba(24, 24, 27, 0.06) 48%, rgba(247, 245, 244, 0) 88%)",
   },
   header: {
     marginBottom: 18,
@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
   eyebrow: {
     fontSize: 12.5,
     fontWeight: "600",
-    color: "#E8502C",
+    color: "#18181B",
     marginBottom: 3,
   },
   title: {
@@ -295,7 +295,7 @@ const styles = StyleSheet.create({
   totalPrice: {
     fontSize: 15,
     fontWeight: "800",
-    color: "#E8502C",
+    color: "#18181B",
     marginTop: 1,
   },
   statusBadge: {

@@ -193,7 +193,7 @@ export default function ProfilScreen() {
                   <MaterialCommunityIcons
                     name="check-decagram"
                     size={22}
-                    color="#FF6B3D"
+                    color="#18181B"
                   />
                 </View>
               </View>
@@ -263,82 +263,85 @@ export default function ProfilScreen() {
                 )}
               </View>
 
-              <View style={styles.menuCard}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => toggleSection("riwayat")}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    pressed && styles.rowPressed,
-                  ]}
-                >
-                  <View style={styles.menuLeft}>
-                    <View style={styles.menuIconCircle}>
-                      <Ionicons
-                        name="pricetag-outline"
-                        size={19}
-                        color="#18181B"
-                      />
+              {!isAdmin && (
+                <View style={styles.menuCard}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => toggleSection("riwayat")}
+                    style={({ pressed }) => [
+                      styles.menuRow,
+                      pressed && styles.rowPressed,
+                    ]}
+                  >
+                    <View style={styles.menuLeft}>
+                      <View style={styles.menuIconCircle}>
+                        <Ionicons
+                          name="pricetag-outline"
+                          size={19}
+                          color="#18181B"
+                        />
+                      </View>
+                      <Text style={styles.menuTitle}>
+                        Riwayat Sewa ({myOrders.length})
+                      </Text>
                     </View>
-                    <Text style={styles.menuTitle}>
-                      Riwayat Sewa ({myOrders.length})
-                    </Text>
-                  </View>
-                  <Ionicons
-                    name={
-                      openSection === "riwayat"
-                        ? "chevron-down"
-                        : "chevron-forward"
-                    }
-                    size={18}
-                    color="#52525B"
-                  />
-                </Pressable>
+                    <Ionicons
+                      name={
+                        openSection === "riwayat"
+                          ? "chevron-down"
+                          : "chevron-forward"
+                      }
+                      size={18}
+                      color="#52525B"
+                    />
+                  </Pressable>
 
-                {openSection === "riwayat" && (
-                  <View style={styles.accordionBody}>
-                    {myOrders.length === 0 ? (
-                      <Text style={styles.helperDescription}>
-                        Belum ada pengajuan sewa alat.
-                      </Text>
-                    ) : (
-                      myOrders.map((order, idx) => (
-                        <View
-                          key={order.id}
-                          style={[
-                            styles.infoItem,
-                            idx === myOrders.length - 1 && styles.infoItemLast,
-                          ]}
-                        >
-                          <Text style={styles.value}>{order.alatNama}</Text>
-                          <Text style={styles.label}>
-                            {order.jumlah} unit × {order.hari} hari • Rp{" "}
-                            {order.totalHarga.toLocaleString("id-ID")}
-                          </Text>
-                          <Text style={styles.orderStatusLabel}>
-                            Status: {order.status}
-                          </Text>
-                        </View>
-                      ))
-                    )}
+                  {openSection === "riwayat" && (
+                    <View style={styles.accordionBody}>
+                      {myOrders.length === 0 ? (
+                        <Text style={styles.helperDescription}>
+                          Belum ada pengajuan sewa alat.
+                        </Text>
+                      ) : (
+                        myOrders.map((order, idx) => (
+                          <View
+                            key={order.id}
+                            style={[
+                              styles.infoItem,
+                              idx === myOrders.length - 1 &&
+                                styles.infoItemLast,
+                            ]}
+                          >
+                            <Text style={styles.value}>{order.alatNama}</Text>
+                            <Text style={styles.label}>
+                              {order.jumlah} unit × {order.hari} hari • Rp{" "}
+                              {order.totalHarga.toLocaleString("id-ID")}
+                            </Text>
+                            <Text style={styles.orderStatusLabel}>
+                              Status: {order.status}
+                            </Text>
+                          </View>
+                        ))
+                      )}
 
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => router.replace("/pesanan")}
-                      style={styles.inlineLinkBtn}
-                    >
-                      <Text style={styles.inlineLinkText}>
-                        Buka Halaman Sewa
-                      </Text>
-                      <Ionicons
-                        name="arrow-forward"
-                        size={14}
-                        color="#18181B"
-                      />
-                    </Pressable>
-                  </View>
-                )}
-              </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => router.replace("/pesanan")}
+                        style={styles.inlineLinkBtn}
+                      >
+                        <Text style={styles.inlineLinkText}>
+                          Buka Halaman Sewa
+                        </Text>
+                        <Ionicons
+                          name="arrow-forward"
+                          size={14}
+                          color="#18181B"
+                        />
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+              )}
 
               <View style={styles.menuCard}>
                 <Pressable
@@ -661,7 +664,7 @@ const styles = StyleSheet.create({
     width: 96,
     height: 96,
     borderRadius: 999,
-    backgroundColor: "#FDE4DC",
+    backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -675,7 +678,7 @@ const styles = StyleSheet.create({
   avatarInitials: {
     fontSize: 30,
     fontWeight: "800",
-    color: "#E8502C",
+    color: "#FFFFFF",
   },
   verifiedBadge: {
     position: "absolute",

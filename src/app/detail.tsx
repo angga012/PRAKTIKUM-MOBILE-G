@@ -88,14 +88,6 @@ const DEFAULT_QUESTIONS: QuestionItem[] = [
   },
 ];
 
-function getCategoryIcon(category: string): keyof typeof Ionicons.glyphMap {
-  const normalized = category.toLowerCase();
-  if (normalized.includes("listrik")) return "flash";
-  if (normalized.includes("kerja")) return "hammer";
-  if (normalized.includes("berat")) return "construct";
-  return "cube";
-}
-
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "U";
@@ -116,7 +108,7 @@ export default function DetailScreen() {
     gambar?: string;
   }>();
   const { alatList, updateAlat } = useAlat();
-  const { session } = useAuth();
+  const { isAdmin, session } = useAuth();
   const {
     isAlatLiked,
     toggleAlatLike,
@@ -262,7 +254,11 @@ export default function DetailScreen() {
 
   const topPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
   const bottomBarOffset = isWeb ? 20 : Math.max(insets.bottom + 12, 16);
-  const scrollBottomPadding = bottomBarOffset + 94;
+  const scrollBottomPadding = isAdmin
+    ? isWeb
+      ? 36
+      : Math.max(insets.bottom + 24, 30)
+    : bottomBarOffset + 94;
 
   function openRentModal() {
     setJumlahText("1");
@@ -401,30 +397,34 @@ export default function DetailScreen() {
 
           <Text style={styles.headerTitle}>Detail</Text>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              liked ? `Hapus ${alat.nama} dari disukai` : `Sukai ${alat.nama}`
-            }
-            accessibilityState={{ selected: liked }}
-            onPress={() => {
-              if (isApiItem && apiTool) {
-                void toggleApiToolLike(apiTool);
-              } else {
-                void toggleAlatLike(alat.id);
+          {!isAdmin ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                liked ? `Hapus ${alat.nama} dari disukai` : `Sukai ${alat.nama}`
               }
-            }}
-            style={({ pressed }) => [
-              styles.circleIconBtn,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons
-              name={liked ? "heart" : "heart-outline"}
-              size={20}
-              color={liked ? "#5639F5" : "#111827"}
-            />
-          </Pressable>
+              accessibilityState={{ selected: liked }}
+              onPress={() => {
+                if (isApiItem && apiTool) {
+                  void toggleApiToolLike(apiTool);
+                } else {
+                  void toggleAlatLike(alat.id);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.circleIconBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name={liked ? "heart" : "heart-outline"}
+                size={20}
+                color="#18181B"
+              />
+            </Pressable>
+          ) : (
+            <View style={styles.headerSpacer} />
+          )}
         </View>
 
         <View>
@@ -508,34 +508,6 @@ export default function DetailScreen() {
                   transition={200}
                 />
 
-                <View
-                  style={[
-                    styles.topBadgePill,
-                    alat.stok <= 0 && styles.topBadgePillEmpty,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.topBadgeText,
-                      alat.stok <= 0 && styles.topBadgeTextEmpty,
-                    ]}
-                  >
-                    {alat.stok >= 3
-                      ? "Top item"
-                      : alat.stok > 0
-                        ? "Tersedia"
-                        : "Stok habis"}
-                  </Text>
-                </View>
-
-                <View style={styles.brandCircle}>
-                  <Ionicons
-                    name={getCategoryIcon(alat.kategori)}
-                    size={16}
-                    color="#FFFFFF"
-                  />
-                </View>
-
                 <View style={styles.dotsOverlay}>
                   {GALLERY_VIEWS.map((view, idx) => {
                     const active = idx === activeSlide;
@@ -554,7 +526,31 @@ export default function DetailScreen() {
               </View>
 
               <View style={styles.detailCard}>
-                <Text style={styles.itemTitle}>{alat.nama}</Text>
+                <View style={styles.titleRow}>
+                  <Text style={[styles.itemTitle, styles.itemTitleFlex]}>
+                    {alat.nama}
+                  </Text>
+
+                  <View
+                    style={[
+                      styles.statusBadgePill,
+                      alat.stok <= 0 && styles.topBadgePillEmpty,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.topBadgeText,
+                        alat.stok <= 0 && styles.topBadgeTextEmpty,
+                      ]}
+                    >
+                      {alat.stok >= 3
+                        ? "Top item"
+                        : alat.stok > 0
+                          ? "Tersedia"
+                          : "Stok habis"}
+                    </Text>
+                  </View>
+                </View>
                 <Text style={styles.itemDescription}>{alat.deskripsi}</Text>
 
                 <View style={styles.sectionHeaderRow}>
@@ -831,7 +827,7 @@ export default function DetailScreen() {
                 ].map((rule) => (
                   <View key={rule.title} style={styles.ruleRow}>
                     <View style={styles.ruleIconBox}>
-                      <Ionicons name={rule.icon} size={18} color="#5639F5" />
+                      <Ionicons name={rule.icon} size={18} color="#18181B" />
                     </View>
                     <View style={styles.ruleContent}>
                       <Text style={styles.ruleTitle}>{rule.title}</Text>
@@ -844,38 +840,40 @@ export default function DetailScreen() {
           )}
         </ScrollView>
 
-        <View
-          style={[
-            styles.floatingBar,
-            { bottom: bottomBarOffset },
-          ]}
-        >
-          <Text style={styles.floatingDailyPrice} numberOfLines={1}>
-            Rp {estimatedHarga.toLocaleString("id-ID")}
-            {selectedDays === 1 ? "/hr" : `/${selectedDays} hr`}
-          </Text>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              alat.stok > 0
-                ? `Sewa sekarang seharga Rp ${estimatedHarga.toLocaleString("id-ID")}`
-                : "Stok habis"
-            }
-            disabled={alat.stok <= 0}
-            onPress={openRentModal}
-            style={({ pressed }) => [
-              styles.floatingCtaButton,
-              alat.stok <= 0 && styles.floatingCtaDisabled,
-              pressed && alat.stok > 0 && styles.pressed,
+        {!isAdmin && (
+          <View
+            style={[
+              styles.floatingBar,
+              { bottom: bottomBarOffset },
             ]}
           >
-            <Ionicons name="basket-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.floatingCtaText} numberOfLines={1}>
-              {alat.stok > 0 ? "Sewa" : "Stok Habis"}
+            <Text style={styles.floatingDailyPrice} numberOfLines={1}>
+              Rp {estimatedHarga.toLocaleString("id-ID")}
+              {selectedDays === 1 ? "/hr" : `/${selectedDays} hr`}
             </Text>
-          </Pressable>
-        </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                alat.stok > 0
+                  ? `Sewa sekarang seharga Rp ${estimatedHarga.toLocaleString("id-ID")}`
+                  : "Stok habis"
+              }
+              disabled={alat.stok <= 0}
+              onPress={openRentModal}
+              style={({ pressed }) => [
+                styles.floatingCtaButton,
+                alat.stok <= 0 && styles.floatingCtaDisabled,
+                pressed && alat.stok > 0 && styles.pressed,
+              ]}
+            >
+              <Ionicons name="basket-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.floatingCtaText} numberOfLines={1}>
+                {alat.stok > 0 ? "Sewa" : "Stok Habis"}
+              </Text>
+            </Pressable>
+          </View>
+        )}
 
         <Modal
           visible={modalVisible}
@@ -1005,7 +1003,7 @@ export default function DetailScreen() {
 const styles = StyleSheet.create({
   outerContainer: {
     flex: 1,
-    backgroundColor: isWeb ? "#ECEEF4" : "#F7F7FA",
+    backgroundColor: isWeb ? "#F4F4F5" : "#F7F7FA",
     alignItems: "center",
   },
   container: {
@@ -1066,7 +1064,7 @@ const styles = StyleSheet.create({
   },
   tabPillActive: {
     borderWidth: 1.5,
-    borderColor: "#5639F5",
+    borderColor: "#18181B",
   },
   tabPillText: {
     fontSize: 13.5,
@@ -1120,14 +1118,11 @@ const styles = StyleSheet.create({
   heroImageZoomed: {
     transform: [{ scale: 1.12 }],
   },
-  topBadgePill: {
-    position: "absolute",
-    top: 14,
-    left: 14,
+  statusBadgePill: {
     backgroundColor: "#FAD94B",
     borderRadius: 999,
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 6,
   },
   topBadgePillEmpty: {
     backgroundColor: "#FEE2E2",
@@ -1139,17 +1134,6 @@ const styles = StyleSheet.create({
   },
   topBadgeTextEmpty: {
     color: "#B91C1C",
-  },
-  brandCircle: {
-    position: "absolute",
-    top: 14,
-    right: 14,
-    width: 34,
-    height: 34,
-    borderRadius: 999,
-    backgroundColor: "#111827",
-    alignItems: "center",
-    justifyContent: "center",
   },
   dotsOverlay: {
     position: "absolute",
@@ -1173,7 +1157,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: "#5639F5",
+    backgroundColor: "#18181B",
   },
   detailCard: {
     backgroundColor: "#FFFFFF",
@@ -1182,11 +1166,20 @@ const styles = StyleSheet.create({
     boxShadow: "0px 6px 20px rgba(17, 24, 39, 0.04)",
     elevation: 2,
   },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
   itemTitle: {
     fontSize: 21,
     fontWeight: "800",
     color: "#111827",
     letterSpacing: -0.3,
+  },
+  itemTitleFlex: {
+    flex: 1,
   },
   itemDescription: {
     fontSize: 13.5,
@@ -1220,7 +1213,7 @@ const styles = StyleSheet.create({
   rateHint: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#5639F5",
+    color: "#18181B",
   },
   thumbRow: {
     flexDirection: "row",
@@ -1242,7 +1235,7 @@ const styles = StyleSheet.create({
   thumbBoxSelected: {
     backgroundColor: "#FFFFFF",
     borderWidth: 1.5,
-    borderColor: "#5639F5",
+    borderColor: "#18181B",
   },
   thumbImage: {
     width: "100%",
@@ -1267,7 +1260,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   durationPillSelected: {
-    backgroundColor: "#8B7CF6",
+    backgroundColor: "#18181B",
   },
   durationPillText: {
     fontSize: 15,
@@ -1292,7 +1285,7 @@ const styles = StyleSheet.create({
   seeAllText: {
     fontSize: 12.5,
     fontWeight: "700",
-    color: "#5639F5",
+    color: "#18181B",
   },
   reviewItem: {
     gap: 8,
@@ -1407,7 +1400,7 @@ const styles = StyleSheet.create({
   },
   composeBtn: {
     alignSelf: "flex-end",
-    backgroundColor: "#5639F5",
+    backgroundColor: "#18181B",
     borderRadius: 999,
     paddingHorizontal: 16,
     paddingVertical: 9,
@@ -1457,7 +1450,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 12,
-    backgroundColor: "#EFEFFE",
+    backgroundColor: "#F4F4F5",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1499,7 +1492,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   floatingCtaButton: {
-    backgroundColor: "#5639F5",
+    backgroundColor: "#18181B",
     borderRadius: 999,
     paddingHorizontal: 18,
     paddingVertical: 12,
@@ -1594,9 +1587,9 @@ const styles = StyleSheet.create({
     marginTop: 12,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: "#F5F3FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#DDD6FE",
+    borderColor: "#E4E4E7",
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
@@ -1604,12 +1597,12 @@ const styles = StyleSheet.create({
   totalLabel: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#3B0764",
+    color: "#27272A",
   },
   totalValue: {
     fontSize: 17,
     fontWeight: "bold",
-    color: "#5639F5",
+    color: "#18181B",
   },
   qrisBox: {
     alignItems: "center",
@@ -1680,7 +1673,7 @@ const styles = StyleSheet.create({
   },
   submitButton: {
     height: 48,
-    backgroundColor: "#5639F5",
+    backgroundColor: "#18181B",
     borderRadius: 999,
     justifyContent: "center",
     alignItems: "center",

@@ -25,6 +25,7 @@ type TabConfig = {
   icon: keyof typeof Ionicons.glyphMap;
   activeIcon: keyof typeof Ionicons.glyphMap;
   adminOnly?: boolean;
+  userOnly?: boolean;
 };
 
 const TABS: TabConfig[] = [
@@ -41,6 +42,7 @@ const TABS: TabConfig[] = [
     route: "/disukai",
     icon: "heart-outline",
     activeIcon: "heart",
+    userOnly: true,
   },
   {
     key: "posting",
@@ -56,6 +58,7 @@ const TABS: TabConfig[] = [
     route: "/pesanan",
     icon: "cube-outline",
     activeIcon: "cube",
+    userOnly: true,
   },
   {
     key: "profil",
@@ -80,7 +83,9 @@ export default function FloatingBottomNav({
     (order) => order.penyewaEmail === userEmail,
   ).length;
 
-  const visibleTabs = TABS.filter((tab) => !tab.adminOnly || isAdmin);
+  const visibleTabs = TABS.filter(
+    (tab) => (!tab.adminOnly || isAdmin) && (!tab.userOnly || !isAdmin),
+  );
   const bottomOffset = isWeb ? 18 : Math.max(insets.bottom + 10, 14);
 
   const handleNavigate = (tab: TabConfig) => {
@@ -229,7 +234,7 @@ const navStyles = StyleSheet.create({
     height: 17,
     borderRadius: 999,
     paddingHorizontal: 4,
-    backgroundColor: "#F04426",
+    backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,

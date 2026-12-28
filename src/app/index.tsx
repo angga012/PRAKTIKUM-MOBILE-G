@@ -421,17 +421,6 @@ export default function HomeScreen() {
           </ScrollView>
 
           <View style={homeStyles.catalogSection}>
-            <View style={styles.sectionHeader}>
-              <View>
-                <Text style={styles.sectionTitle}>Daftar Alat</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Pilih alat sesuai kebutuhanmu
-                </Text>
-              </View>
-
-              <Text style={styles.totalAlat}>{totalDisplayedCount} alat</Text>
-            </View>
-
             {memuatApi && totalDisplayedCount === 0 ? (
               <View style={homeStyles.statusCard}>
                 <Text style={homeStyles.statusText}>
@@ -486,7 +475,10 @@ export default function HomeScreen() {
                       <AlatCard
                         alat={alat}
                         isLiked={isAlatLiked(alat.id)}
-                        onToggleLike={() => void toggleAlatLike(alat.id)}
+                        onToggleLike={
+                          isAdmin ? undefined : () => void toggleAlatLike(alat.id)
+                        }
+                        actionLabel={isAdmin ? "Detail" : "Sewa"}
                         onPress={() => handleDetail(alat.id)}
                       />
                     </View>
@@ -500,7 +492,10 @@ export default function HomeScreen() {
                       <AlatCard
                         alat={alat}
                         isLiked={isApiToolLiked(raw.id)}
-                        onToggleLike={() => void toggleApiToolLike(raw)}
+                        onToggleLike={
+                          isAdmin ? undefined : () => void toggleApiToolLike(raw)
+                        }
+                        actionLabel={isAdmin ? "Detail" : "Sewa"}
                         onPress={() => handleApiDetail(raw)}
                       />
                     </View>
@@ -638,7 +633,7 @@ const homeStyles = StyleSheet.create({
     height: 440,
     backgroundColor: "#F7F5F4",
     backgroundImage:
-      "radial-gradient(ellipse 95% 85% at 78% 12%, #EE4A27 0%, rgba(242, 92, 54, 0.85) 34%, rgba(246, 152, 118, 0.42) 64%, rgba(247, 245, 244, 0) 92%), linear-gradient(180deg, rgba(244, 128, 94, 0.48) 0%, rgba(247, 245, 244, 0) 100%)",
+      "radial-gradient(ellipse 95% 85% at 78% 12%, rgba(24, 24, 27, 0.22) 0%, rgba(24, 24, 27, 0.1) 36%, rgba(24, 24, 27, 0.04) 64%, rgba(247, 245, 244, 0) 92%), linear-gradient(180deg, rgba(24, 24, 27, 0.08) 0%, rgba(247, 245, 244, 0) 100%)",
   },
   profileHeaderLeft: {
     flexDirection: "row",
@@ -708,7 +703,7 @@ const homeStyles = StyleSheet.create({
     height: 18,
     borderRadius: 999,
     paddingHorizontal: 4,
-    backgroundColor: "#F04426",
+    backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
@@ -730,7 +725,7 @@ const homeStyles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.78)",
     backgroundColor: "rgba(255, 255, 255, 0.84)",
     backgroundImage:
-      "linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 255, 255, 0.78) 58%, rgba(255, 224, 212, 0.65) 100%)",
+      "linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.86) 58%, rgba(228, 228, 231, 0.65) 100%)",
     boxShadow: "0px 14px 32px rgba(24, 24, 27, 0.08)",
     elevation: 4,
   },
@@ -940,10 +935,10 @@ const homeStyles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: "#FFF2EE",
+    backgroundColor: "#F4F4F5",
   },
   productCategory: {
-    color: "#E8502C",
+    color: "#18181B",
     fontSize: 10,
     fontWeight: "700",
   },
@@ -1036,7 +1031,7 @@ const homeStyles = StyleSheet.create({
     justifyContent: "center",
   },
   switchTrackActive: {
-    backgroundColor: "#E8502C",
+    backgroundColor: "#18181B",
   },
   switchThumb: {
     width: 20,

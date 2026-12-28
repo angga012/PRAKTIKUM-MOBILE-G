@@ -72,12 +72,12 @@ export const styles = StyleSheet.create({
     width: isWeb ? 42 : 38,
     height: isWeb ? 42 : 38,
     borderRadius: 12,
-    backgroundColor: "#FFF2EE",
+    backgroundColor: "#F4F4F5",
     justifyContent: "center",
     alignItems: "center",
     marginRight: isWeb ? 12 : 10,
     borderWidth: 1,
-    borderColor: "#FFDAD0",
+    borderColor: "#E4E4E7",
   },
 
   summaryNumber: {
@@ -116,7 +116,7 @@ export const styles = StyleSheet.create({
   totalAlat: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#E8502C",
+    color: "#18181B",
     marginBottom: 2,
   },
 
