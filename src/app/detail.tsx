@@ -16,6 +16,7 @@ import { router, useLocalSearchParams } from "expo-router";
 
 import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
+import { useFavorites } from "../contexts/FavoritesContext";
 import { useSewa } from "../contexts/SewaContext";
 import { pickImageFile } from "../lib/imagePicker";
 
@@ -25,6 +26,7 @@ export default function DetailScreen() {
   const { id } = useLocalSearchParams();
   const { alatList, updateAlat } = useAlat();
   const { session } = useAuth();
+  const { isAlatLiked, toggleAlatLike } = useFavorites();
   const { createPesanan, qrisImage } = useSewa();
 
   const alat = alatList.find((item) => item.id === Number(id));
@@ -148,7 +150,22 @@ export default function DetailScreen() {
 
           <Text style={styles.headerTitle}>Detail Alat</Text>
 
-          <View style={styles.headerSpace} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              isAlatLiked(alat.id)
+                ? `Hapus ${alat.nama} dari disukai`
+                : `Sukai ${alat.nama}`
+            }
+            onPress={() => void toggleAlatLike(alat.id)}
+            style={styles.likeHeaderButton}
+          >
+            <Ionicons
+              name={isAlatLiked(alat.id) ? "heart" : "heart-outline"}
+              size={22}
+              color="#7B6EF6"
+            />
+          </Pressable>
         </View>
 
         <ScrollView
@@ -399,6 +416,16 @@ const styles = StyleSheet.create({
   },
   headerSpace: {
     width: 42,
+  },
+  likeHeaderButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
   },
   scrollContent: {
     width: "100%",

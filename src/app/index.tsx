@@ -17,8 +17,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import AlatCard from "../components/AlatCard";
+import FloatingBottomNav from "../components/FloatingBottomNav";
 import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
+import { useFavorites } from "../contexts/FavoritesContext";
 import { getApiTools } from "../Data/api";
 import { styles } from "../Styles/styles";
 import type { ApiTool } from "../Types/api";
@@ -62,6 +64,8 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { isAdmin, session } = useAuth();
   const { alatList } = useAlat();
+  const { isAlatLiked, toggleAlatLike, isApiToolLiked, toggleApiToolLike } =
+    useFavorites();
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [catalogOffsetY, setCatalogOffsetY] = useState(0);
 
@@ -205,7 +209,7 @@ export default function HomeScreen() {
   };
 
   const topContentPadding = isWeb ? 28 : Math.max(insets.top + 12, 24);
-  const bottomNavHeight = 68 + (isWeb ? 0 : insets.bottom);
+  const scrollBottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
 
   return (
     <View style={styles.outerContainer}>
@@ -218,7 +222,7 @@ export default function HomeScreen() {
             styles.content,
             {
               paddingTop: topContentPadding,
-              paddingBottom: bottomNavHeight + 28,
+              paddingBottom: scrollBottomPadding,
             },
           ]}
         >
@@ -495,6 +499,8 @@ export default function HomeScreen() {
                   >
                     <AlatCard
                       alat={alat}
+                      isLiked={isAlatLiked(alat.id)}
+                      onToggleLike={() => void toggleAlatLike(alat.id)}
                       onPress={() => handleDetail(alat.id)}
                     />
                   </View>
@@ -552,13 +558,42 @@ export default function HomeScreen() {
                     style={[styles.alatItem, { width: itemWidth }]}
                   >
                     <View style={homeStyles.productCard}>
-                      <Image
-                        source={{ uri: alat.thumbnail }}
-                        style={homeStyles.productImage}
-                        contentFit="cover"
-                        transition={200}
-                        accessibilityLabel={`Gambar ${alat.title}`}
-                      />
+                      <View style={homeStyles.productImageWrap}>
+                        <Image
+                          source={{ uri: alat.thumbnail }}
+                          style={homeStyles.productImage}
+                          contentFit="cover"
+                          transition={200}
+                          accessibilityLabel={`Gambar ${alat.title}`}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            isApiToolLiked(alat.id)
+                              ? `Hapus ${alat.title} dari disukai`
+                              : `Sukai ${alat.title}`
+                          }
+                          accessibilityState={{
+                            selected: isApiToolLiked(alat.id),
+                          }}
+                          onPress={() => void toggleApiToolLike(alat)}
+                          hitSlop={6}
+                          style={({ pressed }) => [
+                            homeStyles.apiLikeButton,
+                            pressed && homeStyles.apiLikeButtonPressed,
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              isApiToolLiked(alat.id)
+                                ? "heart"
+                                : "heart-outline"
+                            }
+                            size={18}
+                            color="#7B6EF6"
+                          />
+                        </Pressable>
+                      </View>
                       <View style={homeStyles.productInfo}>
                         <Text
                           numberOfLines={2}
@@ -586,25 +621,7 @@ export default function HomeScreen() {
           </View>
         </ScrollView>
 
-        <View
-          style={[
-            styles.bottomNav,
-            {
-              height: bottomNavHeight,
-              paddingBottom: isWeb ? 0 : insets.bottom,
-            },
-          ]}
-        >
-          <Pressable style={styles.navItem}>
-            <Ionicons name="home" size={23} color="#18181B" />
-            <Text style={styles.navActive}>Beranda</Text>
-          </Pressable>
-
-          <Pressable style={styles.navItem} onPress={handleProfil}>
-            <Ionicons name="person-outline" size={23} color="#71717A" />
-            <Text style={styles.navText}>Profil</Text>
-          </Pressable>
-        </View>
+        <FloatingBottomNav activeTab="beranda" />
       </View>
 
       <Modal
@@ -1017,10 +1034,31 @@ const homeStyles = StyleSheet.create({
     boxShadow: "0px 8px 20px rgba(24, 24, 27, 0.05)",
     elevation: 2,
   },
-  productImage: {
+  productImageWrap: {
+    position: "relative",
     width: "100%",
     height: 136,
     backgroundColor: "#F4F4F5",
+  },
+  productImage: {
+    width: "100%",
+    height: "100%",
+  },
+  apiLikeButton: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.1)",
+    elevation: 3,
+  },
+  apiLikeButtonPressed: {
+    transform: [{ scale: 0.9 }],
   },
   productInfo: {
     flex: 1,

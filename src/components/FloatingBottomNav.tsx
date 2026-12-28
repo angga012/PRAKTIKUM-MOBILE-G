@@ -1,0 +1,209 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { router } from "expo-router";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useAuth } from "@/contexts/AuthContexts";
+import { useFavorites } from "@/contexts/FavoritesContext";
+import { useSewa } from "@/contexts/SewaContext";
+
+export type BottomTabKey = "beranda" | "disukai" | "pesanan" | "profil";
+
+type FloatingBottomNavProps = {
+  activeTab: BottomTabKey;
+};
+
+type TabConfig = {
+  key: BottomTabKey;
+  label: string;
+  route: "/" | "/disukai" | "/pesanan" | "/profil";
+  icon: keyof typeof Ionicons.glyphMap;
+  activeIcon: keyof typeof Ionicons.glyphMap;
+};
+
+const TABS: TabConfig[] = [
+  {
+    key: "beranda",
+    label: "Beranda",
+    route: "/",
+    icon: "home-outline",
+    activeIcon: "home",
+  },
+  {
+    key: "disukai",
+    label: "Disukai",
+    route: "/disukai",
+    icon: "heart-outline",
+    activeIcon: "heart",
+  },
+  {
+    key: "pesanan",
+    label: "Sewa",
+    route: "/pesanan",
+    icon: "cube-outline",
+    activeIcon: "cube",
+  },
+  {
+    key: "profil",
+    label: "Profil",
+    route: "/profil",
+    icon: "person-outline",
+    activeIcon: "person",
+  },
+];
+
+export default function FloatingBottomNav({
+  activeTab,
+}: FloatingBottomNavProps) {
+  const insets = useSafeAreaInsets();
+  const isWeb = Platform.OS === "web";
+  const { session } = useAuth();
+  const { pesananList } = useSewa();
+  const { totalLikedCount } = useFavorites();
+
+  const userEmail = session?.user.email ?? "-";
+  const myOrdersCount = pesananList.filter(
+    (order) => order.penyewaEmail === userEmail,
+  ).length;
+
+  const bottomOffset = isWeb ? 18 : Math.max(insets.bottom + 10, 14);
+
+  const handleNavigate = (tab: TabConfig) => {
+    if (tab.key === activeTab) return;
+    router.replace(tab.route);
+  };
+
+  return (
+    <View pointerEvents="box-none" style={[navStyles.wrapper, { bottom: bottomOffset }]}>
+      <View style={navStyles.pillContainer}>
+        {TABS.map((tab) => {
+          const isActive = tab.key === activeTab;
+          const badgeCount =
+            tab.key === "pesanan"
+              ? myOrdersCount
+              : tab.key === "disukai" && !isActive
+                ? totalLikedCount
+                : 0;
+
+          return (
+            <Pressable
+              key={tab.key}
+              accessibilityRole="button"
+              accessibilityLabel={tab.label}
+              accessibilityState={{ selected: isActive }}
+              onPress={() => handleNavigate(tab)}
+              style={({ pressed }) => [
+                navStyles.tabItem,
+                isActive && navStyles.tabItemActive,
+                pressed && navStyles.tabPressed,
+              ]}
+            >
+              <View style={navStyles.iconWrap}>
+                <Ionicons
+                  name={isActive ? tab.activeIcon : tab.icon}
+                  size={20}
+                  color={isActive ? "#FFFFFF" : "#18181B"}
+                />
+                {badgeCount > 0 && !isActive && (
+                  <View
+                    style={[
+                      navStyles.badge,
+                      tab.key === "disukai" && navStyles.badgePurple,
+                    ]}
+                  >
+                    <Text style={navStyles.badgeText}>
+                      {badgeCount > 99 ? "99+" : badgeCount}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {isActive && (
+                <Text style={navStyles.activeLabel} numberOfLines={1}>
+                  {tab.label}
+                </Text>
+              )}
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const navStyles = StyleSheet.create({
+  wrapper: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    alignItems: "center",
+    zIndex: 40,
+  },
+  pillContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 999,
+    padding: 6,
+    gap: 6,
+    width: "100%",
+    maxWidth: 344,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 14px 34px rgba(24, 24, 27, 0.14)",
+    elevation: 10,
+  },
+  tabItem: {
+    height: 46,
+    minWidth: 52,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  tabItemActive: {
+    backgroundColor: "#5B4EF5",
+    paddingHorizontal: 18,
+    boxShadow: "0px 6px 14px rgba(91, 78, 245, 0.35)",
+    elevation: 4,
+  },
+  tabPressed: {
+    opacity: 0.84,
+    transform: [{ scale: 0.97 }],
+  },
+  iconWrap: {
+    position: "relative",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  activeLabel: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  badge: {
+    position: "absolute",
+    top: -6,
+    right: -9,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 999,
+    paddingHorizontal: 4,
+    backgroundColor: "#F04426",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1.5,
+    borderColor: "#FFFFFF",
+  },
+  badgePurple: {
+    backgroundColor: "#5B4EF5",
+  },
+  badgeText: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
+    fontWeight: "800",
+  },
+});

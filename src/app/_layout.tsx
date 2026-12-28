@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import { AlatProvider } from "@/contexts/AlatContext";
 import { AuthProvider, useAuth } from "@/contexts/AuthContexts";
+import { FavoritesProvider } from "@/contexts/FavoritesContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
 import { SewaProvider } from "@/contexts/SewaContext";
 
@@ -27,6 +28,8 @@ function RootNavigator() {
     >
       <Stack.Protected guard={isAuthenticated}>
         <Stack.Screen name="index" options={{ title: "Beranda" }} />
+        <Stack.Screen name="disukai" options={{ title: "Disukai" }} />
+        <Stack.Screen name="pesanan" options={{ title: "Riwayat Sewa" }} />
         <Stack.Screen name="detail" options={{ title: "Detail Alat" }} />
         <Stack.Screen name="explore" />
         <Stack.Screen name="profil" options={{ title: "Profil" }} />
@@ -50,9 +53,11 @@ export default function RootLayout() {
     <AuthProvider>
       <AlatProvider>
         <SewaProvider>
-          <NotificationProvider>
-            <RootNavigator />
-          </NotificationProvider>
+          <FavoritesProvider>
+            <NotificationProvider>
+              <RootNavigator />
+            </NotificationProvider>
+          </FavoritesProvider>
         </SewaProvider>
       </AlatProvider>
     </AuthProvider>

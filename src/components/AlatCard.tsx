@@ -7,67 +7,90 @@ import type { Alat } from "../Types/alat";
 type AlatCardProps = {
   alat: Alat;
   onPress: () => void;
+  isLiked?: boolean;
+  onToggleLike?: () => void;
 };
 
-export default function AlatCard({ alat, onPress }: AlatCardProps) {
+export default function AlatCard({
+  alat,
+  onPress,
+  isLiked = false,
+  onToggleLike,
+}: AlatCardProps) {
   const tersedia = alat.stok > 0;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-    >
+    <View style={styles.card}>
       <View style={styles.imageWrap}>
-        <Image
-          source={{ uri: alat.gambar }}
-          style={styles.gambar}
-          contentFit="contain"
-          transition={200}
-        />
-        <View
-          style={[
-            styles.stockPill,
-            !tersedia && styles.stockPillEmpty,
-          ]}
+        <Pressable
+          accessibilityRole="button"
+          onPress={onPress}
+          style={styles.imageTapArea}
         >
-          <View
-            style={[
-              styles.stockDot,
-              !tersedia && styles.stockDotEmpty,
-            ]}
+          <Image
+            source={{ uri: alat.gambar }}
+            style={styles.gambar}
+            contentFit="contain"
+            transition={200}
           />
-          <Text
-            style={[
-              styles.stockText,
-              !tersedia && styles.stockTextEmpty,
-            ]}
-          >
+        </Pressable>
+
+        <View style={[styles.stockPill, !tersedia && styles.stockPillEmpty]}>
+          <View style={[styles.stockDot, !tersedia && styles.stockDotEmpty]} />
+          <Text style={[styles.stockText, !tersedia && styles.stockTextEmpty]}>
             {tersedia ? `${alat.stok} siap` : "Habis"}
           </Text>
         </View>
+
+        {onToggleLike && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              isLiked ? `Hapus ${alat.nama} dari disukai` : `Sukai ${alat.nama}`
+            }
+            accessibilityState={{ selected: isLiked }}
+            onPress={onToggleLike}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.likeButton,
+              pressed && styles.likeButtonPressed,
+            ]}
+          >
+            <Ionicons
+              name={isLiked ? "heart" : "heart-outline"}
+              size={18}
+              color="#7B6EF6"
+            />
+          </Pressable>
+        )}
       </View>
 
-      <Text style={styles.nama} numberOfLines={1}>
-        {alat.nama}
-      </Text>
-
-      <Text style={styles.kategori} numberOfLines={1}>
-        {alat.kategori}
-      </Text>
-
-      <View style={styles.priceRow}>
-        <Text style={styles.harga}>
-          Rp {alat.hargaSewa.toLocaleString("id-ID")}
+      <Pressable
+        accessibilityRole="button"
+        onPress={onPress}
+        style={({ pressed }) => [pressed && styles.bodyPressed]}
+      >
+        <Text style={styles.nama} numberOfLines={1}>
+          {alat.nama}
         </Text>
-        <Text style={styles.perHari}>/hari</Text>
-      </View>
 
-      <View style={styles.button}>
-        <Text style={styles.buttonText}>Lihat Detail</Text>
-        <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
-      </View>
-    </Pressable>
+        <Text style={styles.kategori} numberOfLines={1}>
+          {alat.kategori}
+        </Text>
+
+        <View style={styles.priceRow}>
+          <Text style={styles.harga}>
+            Rp {alat.hargaSewa.toLocaleString("id-ID")}
+          </Text>
+          <Text style={styles.perHari}>/hari</Text>
+        </View>
+
+        <View style={styles.button}>
+          <Text style={styles.buttonText}>Lihat Detail</Text>
+          <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
+        </View>
+      </Pressable>
+    </View>
   );
 }
 
@@ -81,9 +104,8 @@ const styles = StyleSheet.create({
     boxShadow: "0px 8px 20px rgba(24, 24, 27, 0.05)",
     elevation: 2,
   },
-  cardPressed: {
-    opacity: 0.92,
-    transform: [{ scale: 0.985 }],
+  bodyPressed: {
+    opacity: 0.88,
   },
   imageWrap: {
     position: "relative",
@@ -95,6 +117,10 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     justifyContent: "center",
     alignItems: "center",
+  },
+  imageTapArea: {
+    width: "100%",
+    height: "100%",
   },
   gambar: {
     width: "100%",
@@ -133,6 +159,22 @@ const styles = StyleSheet.create({
   },
   stockTextEmpty: {
     color: "#B91C1C",
+  },
+  likeButton: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.1)",
+    elevation: 3,
+  },
+  likeButtonPressed: {
+    transform: [{ scale: 0.9 }],
   },
   nama: {
     fontSize: 14,

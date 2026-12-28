@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 
+import FloatingBottomNav from "@/components/FloatingBottomNav";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useSewa } from "@/contexts/SewaContext";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -106,10 +107,6 @@ export default function ProfilScreen() {
     } else {
       router.replace("/");
     }
-  };
-
-  const handleBeranda = () => {
-    router.replace("/");
   };
 
   async function handleGetLocation() {
@@ -556,17 +553,7 @@ export default function ProfilScreen() {
           </View>
         </ScrollView>
 
-        <View style={styles.bottomNav}>
-          <Pressable style={styles.navItem} onPress={handleBeranda}>
-            <Ionicons name="home-outline" size={24} color="#64748B" />
-            <Text style={styles.navText}>Beranda</Text>
-          </Pressable>
-
-          <View style={styles.navItem}>
-            <Ionicons name="person" size={24} color="#2563EB" />
-            <Text style={styles.navActive}>Profil</Text>
-          </View>
-        </View>
+        <FloatingBottomNav activeTab="profil" />
       </View>
     </View>
   );
@@ -616,7 +603,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     width: "100%",
-    paddingBottom: 100,
+    paddingBottom: 118,
   },
   content: {
     width: "100%",
