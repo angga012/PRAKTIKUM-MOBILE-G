@@ -288,22 +288,6 @@ export default function HomeScreen() {
             </Pressable>
 
             <View style={homeStyles.headerActions}>
-              {isAdmin && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Buka panel admin"
-                  onPress={() => router.push("/admin")}
-                  style={homeStyles.adminButton}
-                >
-                  <Ionicons
-                    name="shield-checkmark-outline"
-                    size={16}
-                    color="#FFFFFF"
-                  />
-                  <Text style={homeStyles.adminButtonText}>Admin</Text>
-                </Pressable>
-              )}
-
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Buka halaman notifikasi"

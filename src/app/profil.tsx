@@ -530,29 +530,6 @@ export default function ProfilScreen() {
                 )}
               </View>
 
-              <View style={styles.menuCard}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push("/notifications")}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    pressed && styles.rowPressed,
-                  ]}
-                >
-                  <View style={styles.menuLeft}>
-                    <View style={styles.menuIconCircle}>
-                      <Ionicons
-                        name="settings-outline"
-                        size={19}
-                        color="#18181B"
-                      />
-                    </View>
-                    <Text style={styles.menuTitle}>Pengaturan Notifikasi</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color="#52525B" />
-                </Pressable>
-              </View>
-
               {isAdmin && (
                 <View style={styles.menuCard}>
                   <Pressable
