@@ -285,7 +285,7 @@ const styles = StyleSheet.create({
     borderColor: "#E2E8F0",
   },
   eyebrow: {
-    color: "#2563EB",
+    color: "#18181B",
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 1,
@@ -334,7 +334,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 10,
-    backgroundColor: "#2563EB",
+    backgroundColor: "#18181B",
   },
   buttonMuted: {
     opacity: 0.7,
@@ -354,7 +354,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   link: {
-    color: "#2563EB",
+    color: "#18181B",
     fontSize: 13,
     fontWeight: "700",
   },
@@ -362,12 +362,12 @@ const styles = StyleSheet.create({
     marginTop: 14,
     padding: 10,
     borderRadius: 10,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#BFDBFE",
+    borderColor: "#D4D4D8",
   },
   adminHintText: {
-    color: "#1E40AF",
+    color: "#18181B",
     fontSize: 12,
     textAlign: "center",
   },

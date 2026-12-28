@@ -17,6 +17,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
 import { useFavorites } from "../contexts/FavoritesContext";
+import { useNotifications } from "../contexts/NotificationContext";
 import { useSewa } from "../contexts/SewaContext";
 import { pickImageFile } from "../lib/imagePicker";
 
@@ -27,6 +28,7 @@ export default function DetailScreen() {
   const { alatList, updateAlat } = useAlat();
   const { session } = useAuth();
   const { isAlatLiked, toggleAlatLike } = useFavorites();
+  const { pushInAppNotification } = useNotifications();
   const { createPesanan, qrisImage } = useSewa();
 
   const alat = alatList.find((item) => item.id === Number(id));
@@ -129,6 +131,13 @@ export default function DetailScreen() {
         gambar: alat.gambar,
       });
 
+      void pushInAppNotification({
+        type: "rent",
+        title: "Barang Berhasil Disewa",
+        body: `${alat.nama} (${qty} unit, ${days} hari) berhasil diajukan untuk disewa.`,
+        route: "/pesanan",
+      });
+
       setModalVisible(false);
       setSuccessMsg(
         `Pengajuan sewa ${alat.nama} (${qty} unit, ${days} hari) berhasil dikirim ke Admin! Cek status di Profil -> Riwayat Sewa.`,
@@ -203,7 +212,7 @@ export default function DetailScreen() {
 
               <View style={styles.infoItem}>
                 <View style={styles.infoIcon}>
-                  <Ionicons name="cash-outline" size={20} color="#2563EB" />
+                  <Ionicons name="cash-outline" size={20} color="#18181B" />
                 </View>
 
                 <View>
@@ -220,7 +229,7 @@ export default function DetailScreen() {
 
               <View style={styles.infoItem}>
                 <View style={styles.infoIcon}>
-                  <Ionicons name="cube-outline" size={20} color="#2563EB" />
+                  <Ionicons name="cube-outline" size={20} color="#18181B" />
                 </View>
 
                 <View>
@@ -342,7 +351,7 @@ export default function DetailScreen() {
                     <Ionicons
                       name="cloud-upload-outline"
                       size={16}
-                      color="#2563EB"
+                      color="#18181B"
                     />
                     <Text style={styles.uploadBtnText}>
                       {buktiBayar ? "Ganti Bukti" : "Pilih Foto Bukti"}
@@ -439,7 +448,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   hero: {
-    backgroundColor: "#2563EB",
+    backgroundColor: "#18181B",
     borderRadius: 20,
     padding: isWeb ? 25 : 14,
     alignItems: "center",
@@ -459,7 +468,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   categoryBox: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: "#27272A",
     borderRadius: 20,
     paddingHorizontal: 12,
     paddingVertical: 5,
@@ -467,7 +476,7 @@ const styles = StyleSheet.create({
   },
   category: {
     fontSize: 11,
-    color: "#DBEAFE",
+    color: "#E4E4E7",
   },
   successBanner: {
     flexDirection: "row",
@@ -523,7 +532,7 @@ const styles = StyleSheet.create({
   price: {
     fontSize: 18,
     fontWeight: "bold",
-    color: "#2563EB",
+    color: "#18181B",
   },
   perHari: {
     fontSize: 11,
@@ -547,7 +556,7 @@ const styles = StyleSheet.create({
   },
   button: {
     height: 48,
-    backgroundColor: "#2563EB",
+    backgroundColor: "#18181B",
     borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
@@ -635,9 +644,9 @@ const styles = StyleSheet.create({
     marginTop: 12,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#BFDBFE",
+    borderColor: "#D4D4D8",
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
@@ -645,12 +654,12 @@ const styles = StyleSheet.create({
   totalLabel: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#1E40AF",
+    color: "#27272A",
   },
   totalValue: {
     fontSize: 17,
     fontWeight: "bold",
-    color: "#2563EB",
+    color: "#18181B",
   },
   qrisBox: {
     alignItems: "center",
@@ -699,14 +708,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 10,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#BFDBFE",
+    borderColor: "#D4D4D8",
   },
   uploadBtnText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#18181B",
   },
   uploadFileName: {
     flex: 1,

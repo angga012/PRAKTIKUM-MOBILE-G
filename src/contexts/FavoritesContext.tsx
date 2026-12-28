@@ -10,7 +10,9 @@ import {
 } from "react";
 import { Platform } from "react-native";
 
+import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
+import { useNotifications } from "@/contexts/NotificationContext";
 import type { ApiTool } from "@/Types/api";
 
 const FAVORITES_KEY_PREFIX = "user_favorites_v1_";
@@ -25,7 +27,7 @@ type FavoritesContextValue = {
   likedApiTools: ApiTool[];
   totalLikedCount: number;
   isAlatLiked: (id: number) => boolean;
-  toggleAlatLike: (id: number) => Promise<void>;
+  toggleAlatLike: (id: number, itemName?: string) => Promise<void>;
   isApiToolLiked: (id: number) => boolean;
   toggleApiToolLike: (tool: ApiTool) => Promise<void>;
   clearFavorites: () => Promise<void>;
@@ -94,6 +96,8 @@ async function saveStoredFavorites(
 
 export function FavoritesProvider({ children }: PropsWithChildren) {
   const { session } = useAuth();
+  const { alatList } = useAlat();
+  const { pushInAppNotification } = useNotifications();
   const userKey = session?.user.id || session?.user.email || "guest";
   const storageKey = `${FAVORITES_KEY_PREFIX}${sanitizeStorageKey(userKey)}`;
 
@@ -128,7 +132,7 @@ export function FavoritesProvider({ children }: PropsWithChildren) {
   );
 
   const toggleAlatLike = useCallback(
-    async (id: number) => {
+    async (id: number, itemName?: string) => {
       const exists = favorites.alatIds.includes(id);
       const nextAlatIds = exists
         ? favorites.alatIds.filter((item) => item !== id)
@@ -137,8 +141,21 @@ export function FavoritesProvider({ children }: PropsWithChildren) {
         ...favorites,
         alatIds: nextAlatIds,
       });
+
+      if (!exists) {
+        const resolvedName =
+          itemName?.trim() ||
+          alatList.find((item) => item.id === id)?.nama ||
+          "Alat";
+        void pushInAppNotification({
+          type: "like",
+          title: "Barang Disukai",
+          body: `${resolvedName} ditambahkan ke daftar barang yang disukai.`,
+          route: "/disukai",
+        });
+      }
     },
-    [favorites, persist],
+    [alatList, favorites, persist, pushInAppNotification],
   );
 
   const isApiToolLiked = useCallback(
@@ -156,8 +173,17 @@ export function FavoritesProvider({ children }: PropsWithChildren) {
         ...favorites,
         apiTools: nextApiTools,
       });
+
+      if (!exists) {
+        void pushInAppNotification({
+          type: "like",
+          title: "Barang Disukai",
+          body: `${tool.title} ditambahkan ke daftar barang yang disukai.`,
+          route: "/disukai",
+        });
+      }
     },
-    [favorites, persist],
+    [favorites, persist, pushInAppNotification],
   );
 
   const clearFavorites = useCallback(async () => {

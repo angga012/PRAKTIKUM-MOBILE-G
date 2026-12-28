@@ -17,7 +17,7 @@ function getStatusBadgeColors(status: StatusSewa): {
     return { bg: "#ECFDF5", text: "#15803D" };
   }
   if (status === "Selesai") {
-    return { bg: "#EFF6FF", text: "#1D4ED8" };
+    return { bg: "#F4F4F5", text: "#18181B" };
   }
   if (status === "Ditolak") {
     return { bg: "#FEF2F2", text: "#B91C1C" };

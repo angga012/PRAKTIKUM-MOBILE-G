@@ -2,7 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
@@ -21,6 +21,7 @@ import FloatingBottomNav from "../components/FloatingBottomNav";
 import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
 import { useFavorites } from "../contexts/FavoritesContext";
+import { useNotifications } from "../contexts/NotificationContext";
 import { getApiTools } from "../Data/api";
 import { styles } from "../Styles/styles";
 import type { ApiTool } from "../Types/api";
@@ -60,14 +61,21 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
+function getApiToolCategory(title: string): string {
+  const normalized = title.toLowerCase();
+  if (normalized.includes("bor") || normalized.includes("gergaji")) {
+    return "Peralatan Listrik";
+  }
+  return "Peralatan Kerja";
+}
+
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { isAdmin, session } = useAuth();
   const { alatList } = useAlat();
   const { isAlatLiked, toggleAlatLike, isApiToolLiked, toggleApiToolLike } =
     useFavorites();
-  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const [catalogOffsetY, setCatalogOffsetY] = useState(0);
+  const { unreadCount } = useNotifications();
 
   const userName =
     (typeof session?.user.user_metadata?.name === "string" &&
@@ -130,19 +138,20 @@ export default function HomeScreen() {
 
   const filteredApiAlat = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return alatApi;
-    return alatApi.filter(
-      (item) =>
+    return alatApi.filter((item) => {
+      const category = getApiToolCategory(item.title);
+      const matchCategory =
+        selectedCategory === "Semua" || category === selectedCategory;
+      const matchQuery =
+        !q ||
         item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q),
-    );
-  }, [alatApi, searchQuery]);
+        category.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q);
+      return matchCategory && matchQuery;
+    });
+  }, [alatApi, searchQuery, selectedCategory]);
 
-  const jumlahAlat = alatList.length;
-  const totalUnitSiap = useMemo(
-    () => alatList.reduce((sum, item) => sum + Math.max(0, item.stok), 0),
-    [alatList],
-  );
+  const totalDisplayedCount = filteredAlat.length + filteredApiAlat.length;
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
     selectedCategory !== "Semua" ||
@@ -194,13 +203,6 @@ export default function HomeScreen() {
     router.push("/profil");
   };
 
-  const handleExplorePress = () => {
-    scrollViewRef.current?.scrollTo({
-      y: Math.max(0, catalogOffsetY - 16),
-      animated: true,
-    });
-  };
-
   const handleResetFilters = () => {
     setSearchQuery("");
     setSelectedCategory("Semua");
@@ -216,7 +218,6 @@ export default function HomeScreen() {
       <StatusBar style="dark" />
       <View style={styles.container}>
         <ScrollView
-          ref={scrollViewRef}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.content,
@@ -288,50 +289,24 @@ export default function HomeScreen() {
                   size={21}
                   color="#18181B"
                 />
-                <View style={homeStyles.notifDot} />
+                {unreadCount > 0 && (
+                  <View style={homeStyles.notifBadge}>
+                    <Text style={homeStyles.notifBadgeText}>
+                      {unreadCount > 99 ? "99+" : unreadCount}
+                    </Text>
+                  </View>
+                )}
               </Pressable>
             </View>
           </View>
 
           <View style={homeStyles.heroCard}>
-            <View style={homeStyles.heroBadge}>
-              <Ionicons name="rocket" size={14} color="#E11D48" />
-              <Text style={homeStyles.heroBadgeText}>Katalog Alat Cepat</Text>
-            </View>
-
             <Text style={homeStyles.heroTitle}>Temukan Alat Terbaikmu</Text>
 
             <Text style={homeStyles.heroSubtitle}>
               Jelajahi berbagai peralatan kerja berkualitas dengan harga sewa
               transparan & siap pakai.
             </Text>
-
-            <View style={homeStyles.heroActions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={handleExplorePress}
-                style={({ pressed }) => [
-                  homeStyles.heroPrimaryBtn,
-                  pressed && homeStyles.buttonPressed,
-                ]}
-              >
-                <Text style={homeStyles.heroPrimaryBtnText}>Jelajahi</Text>
-                <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push(isAdmin ? "/admin" : "/profil")}
-                style={({ pressed }) => [
-                  homeStyles.heroSecondaryBtn,
-                  pressed && homeStyles.buttonPressed,
-                ]}
-              >
-                <Text style={homeStyles.heroSecondaryBtnText}>
-                  {isAdmin ? "Kelola Alat" : "Riwayat Sewa"}
-                </Text>
-              </Pressable>
-            </View>
           </View>
 
           <View style={homeStyles.searchBar}>
@@ -423,39 +398,7 @@ export default function HomeScreen() {
             })}
           </ScrollView>
 
-          <View style={styles.summaryRow}>
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryIcon}>
-                <Ionicons name="construct-outline" size={20} color="#E8502C" />
-              </View>
-
-              <View>
-                <Text style={styles.summaryNumber}>{jumlahAlat}</Text>
-                <Text style={styles.summaryLabel}>Jenis Alat</Text>
-              </View>
-            </View>
-
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryIcon}>
-                <Ionicons
-                  name="checkmark-circle-outline"
-                  size={20}
-                  color="#E8502C"
-                />
-              </View>
-
-              <View>
-                <Text style={styles.summaryNumber}>{totalUnitSiap} unit</Text>
-                <Text style={styles.summaryLabel}>Siap Disewa</Text>
-              </View>
-            </View>
-          </View>
-
-          <View
-            onLayout={(event) => {
-              setCatalogOffsetY(event.nativeEvent.layout.y);
-            }}
-          >
+          <View style={homeStyles.catalogSection}>
             <View style={styles.sectionHeader}>
               <View>
                 <Text style={styles.sectionTitle}>Daftar Alat</Text>
@@ -464,159 +407,151 @@ export default function HomeScreen() {
                 </Text>
               </View>
 
-              <Text style={styles.totalAlat}>{filteredAlat.length} alat</Text>
+              <Text style={styles.totalAlat}>{totalDisplayedCount} alat</Text>
             </View>
 
-            {alatList.length === 0 ? (
+            {memuatApi && totalDisplayedCount === 0 ? (
               <View style={homeStyles.statusCard}>
                 <Text style={homeStyles.statusText}>
-                  Belum ada alat tersedia. Silakan login sebagai Admin untuk
-                  menambahkan alat.
+                  Sedang mengambil data alat...
                 </Text>
               </View>
-            ) : filteredAlat.length === 0 ? (
-              <View style={homeStyles.statusCard}>
-                <Text style={homeStyles.statusText}>
-                  Tidak ada alat yang cocok dengan pencarian atau filter saat
-                  ini.
-                </Text>
-                {hasActiveFilter && (
+            ) : totalDisplayedCount === 0 ? (
+              errorApi ? (
+                <View style={homeStyles.statusCard}>
+                  <Text style={homeStyles.errorTitle}>
+                    Data belum dapat dimuat
+                  </Text>
+                  <Text style={homeStyles.error}>
+                    Gagal memuat data API: {errorApi}
+                  </Text>
                   <Pressable
                     accessibilityRole="button"
-                    onPress={handleResetFilters}
-                    style={homeStyles.resetFilterBtn}
+                    onPress={() => setPercobaanMuat((jumlah) => jumlah + 1)}
+                    style={homeStyles.retryButton}
                   >
-                    <Text style={homeStyles.resetFilterText}>Reset Filter</Text>
+                    <Text style={homeStyles.retryText}>Coba lagi</Text>
                   </Pressable>
-                )}
-              </View>
+                </View>
+              ) : (
+                <View style={homeStyles.statusCard}>
+                  <Text style={homeStyles.statusText}>
+                    {hasActiveFilter
+                      ? "Tidak ada alat yang cocok dengan pencarian atau filter saat ini."
+                      : "Belum ada alat tersedia."}
+                  </Text>
+                  {hasActiveFilter && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={handleResetFilters}
+                      style={homeStyles.resetFilterBtn}
+                    >
+                      <Text style={homeStyles.resetFilterText}>
+                        Reset Filter
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )
             ) : (
-              <View style={styles.alatGrid}>
-                {filteredAlat.map((alat) => (
-                  <View
-                    key={alat.id}
-                    style={[styles.alatItem, { width: itemWidth }]}
-                  >
-                    <AlatCard
-                      alat={alat}
-                      isLiked={isAlatLiked(alat.id)}
-                      onToggleLike={() => void toggleAlatLike(alat.id)}
-                      onPress={() => handleDetail(alat.id)}
-                    />
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
+              <>
+                <View style={styles.alatGrid}>
+                  {filteredAlat.map((alat) => (
+                    <View
+                      key={`alat-${alat.id}`}
+                      style={[styles.alatItem, { width: itemWidth }]}
+                    >
+                      <AlatCard
+                        alat={alat}
+                        isLiked={isAlatLiked(alat.id)}
+                        onToggleLike={() => void toggleAlatLike(alat.id)}
+                        onPress={() => handleDetail(alat.id)}
+                      />
+                    </View>
+                  ))}
 
-          <View style={homeStyles.apiSection}>
-            <View style={styles.sectionHeader}>
-              <View style={homeStyles.headerTextWrap}>
-                <Text style={styles.sectionTitle}>Alat Bangunan dari API</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Informasi alat dari Wikipedia
-                </Text>
-              </View>
-              <Text style={styles.totalAlat}>{filteredApiAlat.length} alat</Text>
-            </View>
-
-            {memuatApi ? (
-              <View style={homeStyles.statusCard}>
-                <Text style={homeStyles.statusText}>
-                  Sedang mengambil data produk...
-                </Text>
-              </View>
-            ) : errorApi ? (
-              <View style={homeStyles.statusCard}>
-                <Text style={homeStyles.errorTitle}>
-                  Data belum dapat dimuat
-                </Text>
-                <Text style={homeStyles.error}>
-                  Gagal memuat data API: {errorApi}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setPercobaanMuat((jumlah) => jumlah + 1)}
-                  style={homeStyles.retryButton}
-                >
-                  <Text style={homeStyles.retryText}>Coba lagi</Text>
-                </Pressable>
-              </View>
-            ) : filteredApiAlat.length === 0 ? (
-              <View style={homeStyles.statusCard}>
-                <Text style={homeStyles.statusText}>
-                  {alatApi.length === 0
-                    ? "API tidak mengirimkan data alat bangunan."
-                    : "Tidak ada alat API yang cocok dengan pencarian."}
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.alatGrid}>
-                {filteredApiAlat.map((alat) => (
-                  <View
-                    key={alat.id}
-                    style={[styles.alatItem, { width: itemWidth }]}
-                  >
-                    <View style={homeStyles.productCard}>
-                      <View style={homeStyles.productImageWrap}>
-                        <Image
-                          source={{ uri: alat.thumbnail }}
-                          style={homeStyles.productImage}
-                          contentFit="cover"
-                          transition={200}
-                          accessibilityLabel={`Gambar ${alat.title}`}
-                        />
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={
-                            isApiToolLiked(alat.id)
-                              ? `Hapus ${alat.title} dari disukai`
-                              : `Sukai ${alat.title}`
-                          }
-                          accessibilityState={{
-                            selected: isApiToolLiked(alat.id),
-                          }}
-                          onPress={() => void toggleApiToolLike(alat)}
-                          hitSlop={6}
-                          style={({ pressed }) => [
-                            homeStyles.apiLikeButton,
-                            pressed && homeStyles.apiLikeButtonPressed,
-                          ]}
-                        >
-                          <Ionicons
-                            name={
-                              isApiToolLiked(alat.id)
-                                ? "heart"
-                                : "heart-outline"
-                            }
-                            size={18}
-                            color="#7B6EF6"
+                  {filteredApiAlat.map((alat) => (
+                    <View
+                      key={`api-${alat.id}`}
+                      style={[styles.alatItem, { width: itemWidth }]}
+                    >
+                      <View style={homeStyles.productCard}>
+                        <View style={homeStyles.productImageWrap}>
+                          <Image
+                            source={{ uri: alat.thumbnail }}
+                            style={homeStyles.productImage}
+                            contentFit="cover"
+                            transition={200}
+                            accessibilityLabel={`Gambar ${alat.title}`}
                           />
-                        </Pressable>
-                      </View>
-                      <View style={homeStyles.productInfo}>
-                        <Text
-                          numberOfLines={2}
-                          style={homeStyles.productTitle}
-                        >
-                          {alat.title}
-                        </Text>
-                        <View style={homeStyles.categoryBadge}>
-                          <Text style={homeStyles.productCategory}>
-                            Alat bangunan
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                              isApiToolLiked(alat.id)
+                                ? `Hapus ${alat.title} dari disukai`
+                                : `Sukai ${alat.title}`
+                            }
+                            accessibilityState={{
+                              selected: isApiToolLiked(alat.id),
+                            }}
+                            onPress={() => void toggleApiToolLike(alat)}
+                            hitSlop={6}
+                            style={({ pressed }) => [
+                              homeStyles.apiLikeButton,
+                              pressed && homeStyles.apiLikeButtonPressed,
+                            ]}
+                          >
+                            <Ionicons
+                              name={
+                                isApiToolLiked(alat.id)
+                                  ? "heart"
+                                  : "heart-outline"
+                              }
+                              size={18}
+                              color="#7B6EF6"
+                            />
+                          </Pressable>
+                        </View>
+                        <View style={homeStyles.productInfo}>
+                          <Text
+                            numberOfLines={2}
+                            style={homeStyles.productTitle}
+                          >
+                            {alat.title}
+                          </Text>
+                          <View style={homeStyles.categoryBadge}>
+                            <Text style={homeStyles.productCategory}>
+                              {getApiToolCategory(alat.title)}
+                            </Text>
+                          </View>
+                          <Text
+                            numberOfLines={3}
+                            style={homeStyles.productDescription}
+                          >
+                            {alat.description}
                           </Text>
                         </View>
-                        <Text
-                          numberOfLines={3}
-                          style={homeStyles.productDescription}
-                        >
-                          {alat.description}
-                        </Text>
                       </View>
                     </View>
+                  ))}
+                </View>
+
+                {errorApi && (
+                  <View style={[homeStyles.statusCard, homeStyles.apiErrorBanner]}>
+                    <Text style={homeStyles.errorTitle}>
+                      Sebagian data API belum dapat dimuat
+                    </Text>
+                    <Text style={homeStyles.error}>{errorApi}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setPercobaanMuat((jumlah) => jumlah + 1)}
+                      style={homeStyles.retryButton}
+                    >
+                      <Text style={homeStyles.retryText}>Coba lagi</Text>
+                    </Pressable>
                   </View>
-                ))}
-              </View>
+                )}
+              </>
             )}
           </View>
         </ScrollView>
@@ -794,16 +729,24 @@ const homeStyles = StyleSheet.create({
     boxShadow: "0px 6px 16px rgba(24, 24, 27, 0.08)",
     elevation: 3,
   },
-  notifDot: {
+  notifBadge: {
     position: "absolute",
-    top: 10,
-    right: 11,
-    width: 7,
-    height: 7,
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
     borderRadius: 999,
-    backgroundColor: "#18181B",
+    paddingHorizontal: 4,
+    backgroundColor: "#F04426",
+    alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1.5,
     borderColor: "#FFFFFF",
+  },
+  notifBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
+    fontWeight: "800",
   },
   buttonPressed: {
     opacity: 0.84,
@@ -820,24 +763,6 @@ const homeStyles = StyleSheet.create({
     boxShadow: "0px 14px 32px rgba(24, 24, 27, 0.08)",
     elevation: 4,
   },
-  heroBadge: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: "rgba(255, 255, 255, 0.82)",
-    borderWidth: 1,
-    borderColor: "rgba(24, 24, 27, 0.08)",
-    marginBottom: 14,
-  },
-  heroBadgeText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#18181B",
-  },
   heroTitle: {
     fontSize: 24,
     fontWeight: "800",
@@ -850,40 +775,6 @@ const homeStyles = StyleSheet.create({
     lineHeight: 20,
     color: "#52525B",
     maxWidth: 460,
-  },
-  heroActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 18,
-    flexWrap: "wrap",
-  },
-  heroPrimaryBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#18181B",
-    borderRadius: 999,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    boxShadow: "0px 8px 18px rgba(24, 24, 27, 0.22)",
-    elevation: 3,
-  },
-  heroPrimaryBtnText: {
-    color: "#FFFFFF",
-    fontSize: 13.5,
-    fontWeight: "700",
-  },
-  heroSecondaryBtn: {
-    backgroundColor: "rgba(24, 24, 27, 0.07)",
-    borderRadius: 999,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-  },
-  heroSecondaryBtnText: {
-    color: "#27272A",
-    fontSize: 13.5,
-    fontWeight: "600",
   },
   searchBar: {
     marginTop: 16,
@@ -967,12 +858,12 @@ const homeStyles = StyleSheet.create({
   categoryLabelActive: {
     color: "#FFFFFF",
   },
-  apiSection: {
-    marginTop: 28,
+  catalogSection: {
+    marginTop: 22,
     marginBottom: 8,
   },
-  headerTextWrap: {
-    flex: 1,
+  apiErrorBanner: {
+    marginTop: 14,
   },
   statusCard: {
     marginTop: 6,

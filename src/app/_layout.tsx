@@ -13,7 +13,7 @@ function RootNavigator() {
   if (isLoading) {
     return (
       <View style={styles.loading}>
-        <ActivityIndicator size="large" color="#2563EB" />
+        <ActivityIndicator size="large" color="#18181B" />
       </View>
     );
   }
@@ -53,11 +53,11 @@ export default function RootLayout() {
     <AuthProvider>
       <AlatProvider>
         <SewaProvider>
-          <FavoritesProvider>
-            <NotificationProvider>
+          <NotificationProvider>
+            <FavoritesProvider>
               <RootNavigator />
-            </NotificationProvider>
-          </FavoritesProvider>
+            </FavoritesProvider>
+          </NotificationProvider>
         </SewaProvider>
       </AlatProvider>
     </AuthProvider>

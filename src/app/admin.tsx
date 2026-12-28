@@ -16,6 +16,7 @@ import {
 
 import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
+import { useNotifications } from "@/contexts/NotificationContext";
 import {
   useSewa,
   type PesananSewa,
@@ -35,6 +36,7 @@ const KATEGORI_LIST = [
 export default function AdminScreen() {
   const { isAdmin, session, signOut } = useAuth();
   const { alatList, addAlat, updateAlat, deleteAlat, resetAlat } = useAlat();
+  const { pushInAppNotification } = useNotifications();
   const { qrisImage, setQrisImage, pesananList, updateStatusPesanan } =
     useSewa();
 
@@ -161,6 +163,15 @@ export default function AdminScreen() {
           gambar: targetAlat.gambar,
         });
       }
+    }
+
+    if (nextStatus === "Disewa") {
+      void pushInAppNotification({
+        type: "rent",
+        title: "Sewa Disetujui",
+        body: `Penyewaan ${order.alatNama} (${order.jumlah} unit, ${order.hari} hari) telah disetujui.`,
+        route: "/pesanan",
+      });
     }
 
     setFeedback(`Pesanan ${order.alatNama} diubah menjadi "${nextStatus}".`);
@@ -300,7 +311,7 @@ export default function AdminScreen() {
                   <Ionicons
                     name="construct-outline"
                     size={20}
-                    color="#2563EB"
+                    color="#18181B"
                   />
                 </View>
                 <View>
@@ -311,7 +322,7 @@ export default function AdminScreen() {
 
               <View style={styles.summaryCard}>
                 <View style={styles.summaryIcon}>
-                  <Ionicons name="cube-outline" size={20} color="#2563EB" />
+                  <Ionicons name="cube-outline" size={20} color="#18181B" />
                 </View>
                 <View>
                   <Text style={styles.summaryNumber}>{totalStok}</Text>
@@ -393,7 +404,7 @@ export default function AdminScreen() {
                   pressed && styles.muted,
                 ]}
               >
-                <Ionicons name="trash-bin-outline" size={18} color="#2563EB" />
+                <Ionicons name="trash-bin-outline" size={18} color="#18181B" />
                 <Text style={styles.resetButtonText}>Hapus</Text>
               </Pressable>
             </View>
@@ -513,7 +524,7 @@ export default function AdminScreen() {
                         <Ionicons
                           name="create-outline"
                           size={16}
-                          color="#2563EB"
+                          color="#18181B"
                         />
                         <Text style={styles.editBtnText}>Edit</Text>
                       </Pressable>
@@ -696,7 +707,7 @@ export default function AdminScreen() {
                           <Ionicons
                             name="checkmark-done-outline"
                             size={16}
-                            color="#2563EB"
+                            color="#18181B"
                           />
                           <Text style={styles.editBtnText}>
                             Tandai Selesai (Kembalikan Stok)
@@ -795,7 +806,7 @@ export default function AdminScreen() {
                         <Ionicons
                           name="cloud-upload-outline"
                           size={15}
-                          color="#2563EB"
+                          color="#18181B"
                         />
                         <Text style={styles.uploadBtnText}>
                           {gambar ? "Ganti File" : "Pilih File"}
@@ -897,7 +908,7 @@ const styles = StyleSheet.create({
     color: "#172033",
   },
   roleBadge: {
-    backgroundColor: "#DBEAFE",
+    backgroundColor: "#F4F4F5",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
@@ -905,7 +916,7 @@ const styles = StyleSheet.create({
   roleBadgeText: {
     fontSize: 10,
     fontWeight: "800",
-    color: "#1D4ED8",
+    color: "#18181B",
   },
   scrollContent: {
     paddingBottom: 40,
@@ -919,7 +930,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   banner: {
-    backgroundColor: "#2563EB",
+    backgroundColor: "#18181B",
     borderRadius: 20,
     padding: 20,
     flexDirection: "row",
@@ -939,7 +950,7 @@ const styles = StyleSheet.create({
   bannerSubtitle: {
     fontSize: 12,
     lineHeight: 18,
-    color: "#DBEAFE",
+    color: "#E4E4E7",
   },
   bannerIconBox: {
     width: 58,
@@ -968,7 +979,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -989,7 +1000,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 46,
     borderRadius: 12,
-    backgroundColor: "#2563EB",
+    backgroundColor: "#18181B",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1004,16 +1015,16 @@ const styles = StyleSheet.create({
     height: 46,
     paddingHorizontal: 16,
     borderRadius: 12,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#BFDBFE",
+    borderColor: "#D4D4D8",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
   },
   resetButtonText: {
-    color: "#2563EB",
+    color: "#18181B",
     fontSize: 13,
     fontWeight: "700",
   },
@@ -1065,8 +1076,8 @@ const styles = StyleSheet.create({
     borderColor: "#CBD5E1",
   },
   filterChipActive: {
-    backgroundColor: "#EFF6FF",
-    borderColor: "#2563EB",
+    backgroundColor: "#F4F4F5",
+    borderColor: "#18181B",
   },
   filterChipText: {
     fontSize: 12,
@@ -1074,7 +1085,7 @@ const styles = StyleSheet.create({
     color: "#64748B",
   },
   filterChipTextActive: {
-    color: "#2563EB",
+    color: "#18181B",
   },
   listHeader: {
     flexDirection: "row",
@@ -1129,7 +1140,7 @@ const styles = StyleSheet.create({
   },
   categoryBadge: {
     alignSelf: "flex-start",
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 12,
@@ -1138,7 +1149,7 @@ const styles = StyleSheet.create({
   categoryText: {
     fontSize: 10,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#18181B",
   },
   itemName: {
     fontSize: 15,
@@ -1148,7 +1159,7 @@ const styles = StyleSheet.create({
   itemPrice: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#18181B",
     marginTop: 2,
   },
   itemStock: {
@@ -1172,9 +1183,9 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 38,
     borderRadius: 10,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#BFDBFE",
+    borderColor: "#D4D4D8",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1183,7 +1194,7 @@ const styles = StyleSheet.create({
   editBtnText: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#18181B",
   },
   deleteBtn: {
     flex: 1,
@@ -1307,7 +1318,7 @@ const styles = StyleSheet.create({
     height: 46,
     marginTop: 16,
     borderRadius: 12,
-    backgroundColor: "#2563EB",
+    backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
@@ -1379,14 +1390,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#BFDBFE",
+    borderColor: "#D4D4D8",
   },
   uploadBtnText: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#18181B",
   },
   clearUploadBtn: {
     paddingHorizontal: 10,
@@ -1423,7 +1434,7 @@ const styles = StyleSheet.create({
     color: "#64748B",
   },
   tabBtnTextActive: {
-    color: "#2563EB",
+    color: "#18181B",
     fontWeight: "700",
   },
   ordersSection: {
@@ -1481,7 +1492,7 @@ const styles = StyleSheet.create({
     color: "#475569",
   },
   orderStatusBadge: {
-    backgroundColor: "#DBEAFE",
+    backgroundColor: "#F4F4F5",
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
@@ -1489,7 +1500,7 @@ const styles = StyleSheet.create({
   orderStatusText: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#1D4ED8",
+    color: "#18181B",
   },
   buktiWrap: {
     gap: 6,

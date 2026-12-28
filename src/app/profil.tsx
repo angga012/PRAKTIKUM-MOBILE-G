@@ -1,3 +1,11 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import * as Battery from "expo-battery";
+import * as Device from "expo-device";
+import { Image } from "expo-image";
+import * as Location from "expo-location";
+import { router } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -8,23 +16,33 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FloatingBottomNav from "@/components/FloatingBottomNav";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useSewa } from "@/contexts/SewaContext";
-import Ionicons from "@expo/vector-icons/Ionicons";
-import * as Battery from "expo-battery";
-import * as Device from "expo-device";
-import * as Location from "expo-location";
-import { router } from "expo-router";
 
 const isWeb = Platform.OS === "web";
 
-type SectionKey = "mahasiswa" | "riwayat" | "perangkat" | "lokasi" | "baterai";
+type SectionKey = "pribadi" | "riwayat" | "lokasi" | "perangkat" | "baterai";
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "U";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
 
 export default function ProfilScreen() {
-  const { action, error: authError, isAdmin, role, session, signOut } =
-    useAuth();
+  const insets = useSafeAreaInsets();
+  const {
+    action,
+    error: authError,
+    isAdmin,
+    role,
+    session,
+    signOut,
+  } = useAuth();
   const { pesananList } = useSewa();
   const isSigningOut = action === "signOut";
 
@@ -46,6 +64,11 @@ export default function ProfilScreen() {
       ? "Administrator"
       : session?.user.email?.split("@")[0] || "Pengguna");
   const userEmail = session?.user.email ?? "-";
+  const avatarUrl =
+    typeof metadata.avatar_url === "string" &&
+    metadata.avatar_url.trim().length > 0
+      ? metadata.avatar_url.trim()
+      : null;
   const userStatus =
     (typeof metadata.status === "string" && metadata.status.trim()) ||
     (isAdmin ? "Admin" : "-");
@@ -101,14 +124,6 @@ export default function ProfilScreen() {
     setOpenSection((prev) => (prev === key ? null : key));
   };
 
-  const handleKembali = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/");
-    }
-  };
-
   async function handleGetLocation() {
     if (isLoadingLocation) return;
 
@@ -143,82 +158,82 @@ export default function ProfilScreen() {
     await signOut();
   }
 
+  const topPadding = isWeb ? 34 : Math.max(insets.top + 18, 28);
+  const bottomPadding = isWeb ? 116 : Math.max(insets.bottom + 104, 114);
+
   return (
     <View style={styles.outerContainer}>
+      <StatusBar style="dark" />
       <View style={styles.container}>
-        <View style={styles.header}>
-          <Pressable style={styles.backButton} onPress={handleKembali}>
-            <Ionicons name="arrow-back" size={23} color="#172033" />
-          </Pressable>
-
-          <Text style={styles.headerTitle}>Profil</Text>
-
-          <View style={styles.headerSpace} />
-        </View>
-
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingTop: topPadding, paddingBottom: bottomPadding },
+          ]}
         >
           <View style={styles.content}>
-            <View style={styles.profileCard}>
-              <View style={styles.profileIcon}>
-                <Ionicons name="person" size={40} color="#2563EB" />
+            <View style={styles.profileHeader}>
+              <View style={styles.avatarContainer}>
+                <View style={styles.avatarCircle}>
+                  {avatarUrl ? (
+                    <Image
+                      source={{ uri: avatarUrl }}
+                      style={styles.avatarImage}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <Text style={styles.avatarInitials}>
+                      {getInitials(userName)}
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.verifiedBadge}>
+                  <MaterialCommunityIcons
+                    name="check-decagram"
+                    size={22}
+                    color="#FF6B3D"
+                  />
+                </View>
               </View>
 
               <Text style={styles.name}>{userName}</Text>
               <Text style={styles.emailSubtitle}>{userEmail}</Text>
-
-              <View style={styles.badgeRow}>
-                {userStatus !== "-" &&
-                  userStatus.toLowerCase() !==
-                    (role === "admin" ? "admin" : "user") && (
-                    <View style={styles.profileBadge}>
-                      <Text style={styles.profileBadgeText}>{userStatus}</Text>
-                    </View>
-                  )}
-                <View style={styles.profileBadge}>
-                  <Text style={styles.profileBadgeText}>
-                    {role === "admin" ? "Admin" : "User"}
-                  </Text>
-                </View>
-              </View>
             </View>
 
-            <View style={styles.sectionList}>
-              <View style={styles.accordionCard}>
+            <View style={styles.menuList}>
+              <View style={styles.menuCard}>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => toggleSection("mahasiswa")}
-                  style={styles.accordionHeader}
+                  onPress={() => toggleSection("pribadi")}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    pressed && styles.rowPressed,
+                  ]}
                 >
-                  <View style={styles.accordionLeft}>
-                    <View style={styles.accordionIconBox}>
+                  <View style={styles.menuLeft}>
+                    <View style={styles.menuIconCircle}>
                       <Ionicons
                         name="person-outline"
-                        size={20}
-                        color="#2563EB"
+                        size={19}
+                        color="#18181B"
                       />
                     </View>
-                    <View>
-                      <Text style={styles.accordionTitle}>Data Mahasiswa</Text>
-                      <Text style={styles.accordionSubtitle}>
-                        Nama, email, status, dan kampus
-                      </Text>
-                    </View>
+                    <Text style={styles.menuTitle}>Informasi Pribadi</Text>
                   </View>
                   <Ionicons
                     name={
-                      openSection === "mahasiswa"
+                      openSection === "pribadi"
                         ? "chevron-down"
                         : "chevron-forward"
                     }
-                    size={20}
-                    color="#64748B"
+                    size={18}
+                    color="#52525B"
                   />
                 </Pressable>
 
-                {openSection === "mahasiswa" && (
+                {openSection === "pribadi" && (
                   <View style={styles.accordionBody}>
                     <View style={styles.infoItem}>
                       <Text style={styles.label}>Nama</Text>
@@ -248,28 +263,26 @@ export default function ProfilScreen() {
                 )}
               </View>
 
-              <View style={styles.accordionCard}>
+              <View style={styles.menuCard}>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => toggleSection("riwayat")}
-                  style={styles.accordionHeader}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    pressed && styles.rowPressed,
+                  ]}
                 >
-                  <View style={styles.accordionLeft}>
-                    <View style={styles.accordionIconBox}>
+                  <View style={styles.menuLeft}>
+                    <View style={styles.menuIconCircle}>
                       <Ionicons
-                        name="receipt-outline"
-                        size={20}
-                        color="#2563EB"
+                        name="pricetag-outline"
+                        size={19}
+                        color="#18181B"
                       />
                     </View>
-                    <View>
-                      <Text style={styles.accordionTitle}>
-                        Riwayat Sewa ({myOrders.length})
-                      </Text>
-                      <Text style={styles.accordionSubtitle}>
-                        Status pengajuan dan pembayaran QRIS
-                      </Text>
-                    </View>
+                    <Text style={styles.menuTitle}>
+                      Riwayat Sewa ({myOrders.length})
+                    </Text>
                   </View>
                   <Ionicons
                     name={
@@ -277,15 +290,15 @@ export default function ProfilScreen() {
                         ? "chevron-down"
                         : "chevron-forward"
                     }
-                    size={20}
-                    color="#64748B"
+                    size={18}
+                    color="#52525B"
                   />
                 </Pressable>
 
                 {openSection === "riwayat" && (
                   <View style={styles.accordionBody}>
                     {myOrders.length === 0 ? (
-                      <Text style={styles.locationDescription}>
+                      <Text style={styles.helperDescription}>
                         Belum ada pengajuan sewa alat.
                       </Text>
                     ) : (
@@ -308,88 +321,43 @@ export default function ProfilScreen() {
                         </View>
                       ))
                     )}
-                  </View>
-                )}
-              </View>
 
-              <View style={styles.accordionCard}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => toggleSection("perangkat")}
-                  style={styles.accordionHeader}
-                >
-                  <View style={styles.accordionLeft}>
-                    <View style={styles.accordionIconBox}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => router.replace("/pesanan")}
+                      style={styles.inlineLinkBtn}
+                    >
+                      <Text style={styles.inlineLinkText}>
+                        Buka Halaman Sewa
+                      </Text>
                       <Ionicons
-                        name="phone-portrait-outline"
-                        size={20}
-                        color="#2563EB"
+                        name="arrow-forward"
+                        size={14}
+                        color="#5B4EF5"
                       />
-                    </View>
-                    <View>
-                      <Text style={styles.accordionTitle}>
-                        Informasi Perangkat
-                      </Text>
-                      <Text style={styles.accordionSubtitle}>
-                        Produsen, model, dan sistem operasi
-                      </Text>
-                    </View>
-                  </View>
-                  <Ionicons
-                    name={
-                      openSection === "perangkat"
-                        ? "chevron-down"
-                        : "chevron-forward"
-                    }
-                    size={20}
-                    color="#64748B"
-                  />
-                </Pressable>
-
-                {openSection === "perangkat" && (
-                  <View style={styles.accordionBody}>
-                    <View style={styles.infoItem}>
-                      <Text style={styles.label}>Produsen</Text>
-                      <Text style={styles.value}>
-                        {Device.manufacturer ?? "Tidak diketahui"}
-                      </Text>
-                    </View>
-                    <View style={styles.infoItem}>
-                      <Text style={styles.label}>Model</Text>
-                      <Text style={styles.value}>
-                        {Device.modelName ?? "Tidak diketahui"}
-                      </Text>
-                    </View>
-                    <View style={[styles.infoItem, styles.infoItemLast]}>
-                      <Text style={styles.label}>Sistem Operasi</Text>
-                      <Text style={styles.value}>
-                        {`${Platform.OS} ${Device.osVersion ?? ""}`.trim()}
-                      </Text>
-                    </View>
+                    </Pressable>
                   </View>
                 )}
               </View>
 
-              <View style={styles.accordionCard}>
+              <View style={styles.menuCard}>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => toggleSection("lokasi")}
-                  style={styles.accordionHeader}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    pressed && styles.rowPressed,
+                  ]}
                 >
-                  <View style={styles.accordionLeft}>
-                    <View style={styles.accordionIconBox}>
+                  <View style={styles.menuLeft}>
+                    <View style={styles.menuIconCircle}>
                       <Ionicons
                         name="location-outline"
-                        size={20}
-                        color="#2563EB"
+                        size={19}
+                        color="#18181B"
                       />
                     </View>
-                    <View>
-                      <Text style={styles.accordionTitle}>Lokasi Saat Ini</Text>
-                      <Text style={styles.accordionSubtitle}>
-                        Koordinat GPS perangkat saat diminta
-                      </Text>
-                    </View>
+                    <Text style={styles.menuTitle}>Lokasi Saat Ini</Text>
                   </View>
                   <Ionicons
                     name={
@@ -397,14 +365,14 @@ export default function ProfilScreen() {
                         ? "chevron-down"
                         : "chevron-forward"
                     }
-                    size={20}
-                    color="#64748B"
+                    size={18}
+                    color="#52525B"
                   />
                 </Pressable>
 
                 {openSection === "lokasi" && (
                   <View style={styles.accordionBody}>
-                    <Text style={styles.locationDescription}>
+                    <Text style={styles.helperDescription}>
                       Lokasi hanya diambil saat Anda menekan tombol.
                     </Text>
 
@@ -437,9 +405,9 @@ export default function ProfilScreen() {
                       disabled={isLoadingLocation}
                       onPress={() => void handleGetLocation()}
                       style={({ pressed }) => [
-                        styles.locationButton,
+                        styles.actionButton,
                         (pressed || isLoadingLocation) &&
-                        styles.locationButtonMuted,
+                          styles.actionButtonMuted,
                       ]}
                     >
                       {isLoadingLocation ? (
@@ -448,10 +416,10 @@ export default function ProfilScreen() {
                         <>
                           <Ionicons
                             name="location-outline"
-                            size={19}
+                            size={18}
                             color="#FFFFFF"
                           />
-                          <Text style={styles.locationButtonText}>
+                          <Text style={styles.actionButtonText}>
                             {location ? "Perbarui Lokasi" : "Ambil Lokasi"}
                           </Text>
                         </>
@@ -461,26 +429,78 @@ export default function ProfilScreen() {
                 )}
               </View>
 
-              <View style={styles.accordionCard}>
+              <View style={styles.menuCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => toggleSection("perangkat")}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    pressed && styles.rowPressed,
+                  ]}
+                >
+                  <View style={styles.menuLeft}>
+                    <View style={styles.menuIconCircle}>
+                      <Ionicons
+                        name="phone-portrait-outline"
+                        size={19}
+                        color="#18181B"
+                      />
+                    </View>
+                    <Text style={styles.menuTitle}>Informasi Perangkat</Text>
+                  </View>
+                  <Ionicons
+                    name={
+                      openSection === "perangkat"
+                        ? "chevron-down"
+                        : "chevron-forward"
+                    }
+                    size={18}
+                    color="#52525B"
+                  />
+                </Pressable>
+
+                {openSection === "perangkat" && (
+                  <View style={styles.accordionBody}>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Produsen</Text>
+                      <Text style={styles.value}>
+                        {Device.manufacturer ?? "Tidak diketahui"}
+                      </Text>
+                    </View>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.label}>Model</Text>
+                      <Text style={styles.value}>
+                        {Device.modelName ?? "Tidak diketahui"}
+                      </Text>
+                    </View>
+                    <View style={[styles.infoItem, styles.infoItemLast]}>
+                      <Text style={styles.label}>Sistem Operasi</Text>
+                      <Text style={styles.value}>
+                        {`${Platform.OS} ${Device.osVersion ?? ""}`.trim()}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.menuCard}>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => toggleSection("baterai")}
-                  style={styles.accordionHeader}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    pressed && styles.rowPressed,
+                  ]}
                 >
-                  <View style={styles.accordionLeft}>
-                    <View style={styles.accordionIconBox}>
+                  <View style={styles.menuLeft}>
+                    <View style={styles.menuIconCircle}>
                       <Ionicons
                         name="battery-half-outline"
-                        size={20}
-                        color="#2563EB"
+                        size={19}
+                        color="#18181B"
                       />
                     </View>
-                    <View>
-                      <Text style={styles.accordionTitle}>Status Baterai</Text>
-                      <Text style={styles.accordionSubtitle}>
-                        Persentase dan status pengisian daya
-                      </Text>
-                    </View>
+                    <Text style={styles.menuTitle}>Status Baterai</Text>
                   </View>
                   <Ionicons
                     name={
@@ -488,8 +508,8 @@ export default function ProfilScreen() {
                         ? "chevron-down"
                         : "chevron-forward"
                     }
-                    size={20}
-                    color="#64748B"
+                    size={18}
+                    color="#52525B"
                   />
                 </Pressable>
 
@@ -506,6 +526,89 @@ export default function ProfilScreen() {
                   </View>
                 )}
               </View>
+
+              <View style={styles.menuCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push("/notifications")}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    pressed && styles.rowPressed,
+                  ]}
+                >
+                  <View style={styles.menuLeft}>
+                    <View style={styles.menuIconCircle}>
+                      <Ionicons
+                        name="settings-outline"
+                        size={19}
+                        color="#18181B"
+                      />
+                    </View>
+                    <Text style={styles.menuTitle}>Pengaturan Notifikasi</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#52525B" />
+                </Pressable>
+              </View>
+
+              {isAdmin && (
+                <View style={styles.menuCard}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push("/admin")}
+                    style={({ pressed }) => [
+                      styles.menuRow,
+                      pressed && styles.rowPressed,
+                    ]}
+                  >
+                    <View style={styles.menuLeft}>
+                      <View style={styles.menuIconCircle}>
+                        <Ionicons
+                          name="shield-checkmark-outline"
+                          size={19}
+                          color="#18181B"
+                        />
+                      </View>
+                      <Text style={styles.menuTitle}>Panel Admin</Text>
+                    </View>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={18}
+                      color="#52525B"
+                    />
+                  </Pressable>
+                </View>
+              )}
+
+              <View style={styles.menuCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Keluar dari akun"
+                  disabled={action !== null}
+                  onPress={() => void handleSignOut()}
+                  style={({ pressed }) => [
+                    styles.menuRow,
+                    (pressed || action !== null) && styles.rowPressed,
+                  ]}
+                >
+                  <View style={styles.menuLeft}>
+                    <View style={styles.menuIconCircle}>
+                      {isSigningOut ? (
+                        <ActivityIndicator size="small" color="#18181B" />
+                      ) : (
+                        <Ionicons
+                          name="log-out-outline"
+                          size={19}
+                          color="#18181B"
+                        />
+                      )}
+                    </View>
+                    <Text style={styles.menuTitle}>
+                      {isSigningOut ? "Sedang Keluar..." : "Keluar"}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#52525B" />
+                </Pressable>
+              </View>
             </View>
 
             {authError && (
@@ -513,43 +616,6 @@ export default function ProfilScreen() {
                 {authError}
               </Text>
             )}
-
-            {isAdmin && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push("/admin")}
-                style={[styles.locationButton, { marginTop: 18 }]}
-              >
-                <Ionicons
-                  name="shield-checkmark-outline"
-                  size={20}
-                  color="#FFFFFF"
-                />
-                <Text style={styles.locationButtonText}>
-                  Panel Admin
-                </Text>
-              </Pressable>
-            )}
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Keluar dari akun"
-              disabled={action !== null}
-              onPress={() => void handleSignOut()}
-              style={({ pressed }) => [
-                styles.signOutButton,
-                (pressed || action !== null) && styles.signOutButtonMuted,
-              ]}
-            >
-              {isSigningOut ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <>
-                  <Ionicons name="log-out-outline" size={20} color="#FFFFFF" />
-                  <Text style={styles.signOutText}>Keluar</Text>
-                </>
-              )}
-            </Pressable>
           </View>
         </ScrollView>
 
@@ -562,252 +628,202 @@ export default function ProfilScreen() {
 const styles = StyleSheet.create({
   outerContainer: {
     flex: 1,
-    backgroundColor: isWeb ? "#F1F5F9" : "#FFFFFF",
+    backgroundColor: "#F9F9FB",
     alignItems: "center",
   },
   container: {
     flex: 1,
     width: "100%",
     maxWidth: isWeb ? 1600 : 900,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#F9F9FB",
     overflow: "hidden",
-  },
-  header: {
-    height: 68,
-    width: "100%",
-    paddingHorizontal: isWeb ? 40 : 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#FFFFFF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#CBD5E1",
-  },
-  backButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: "#F8FAFC",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#172033",
-  },
-  headerSpace: {
-    width: 42,
   },
   scrollContent: {
     width: "100%",
-    paddingBottom: 118,
   },
   content: {
     width: "100%",
-    maxWidth: 1000,
+    maxWidth: 680,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 40 : 16,
-    paddingTop: isWeb ? 30 : 20,
+    paddingHorizontal: isWeb ? 32 : 18,
   },
-  profileCard: {
-    width: "100%",
-    backgroundColor: "#2563EB",
-    borderRadius: 20,
-    paddingVertical: isWeb ? 32 : 24,
-    paddingHorizontal: 18,
+  profileHeader: {
     alignItems: "center",
-    marginBottom: 18,
+    marginBottom: 26,
   },
-  profileIcon: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    backgroundColor: "#EFF6FF",
+  avatarContainer: {
+    position: "relative",
+    width: 96,
+    height: 96,
+    marginBottom: 14,
+  },
+  avatarCircle: {
+    width: 96,
+    height: 96,
+    borderRadius: 999,
+    backgroundColor: "#FDE4DC",
+    alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
+    boxShadow: "0px 8px 22px rgba(24, 24, 27, 0.06)",
+    elevation: 2,
+  },
+  avatarImage: {
+    width: "100%",
+    height: "100%",
+  },
+  avatarInitials: {
+    fontSize: 30,
+    fontWeight: "800",
+    color: "#E8502C",
+  },
+  verifiedBadge: {
+    position: "absolute",
+    right: -1,
+    bottom: 0,
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
-    marginBottom: 12,
+    justifyContent: "center",
+    boxShadow: "0px 3px 8px rgba(24, 24, 27, 0.12)",
+    elevation: 3,
   },
   name: {
-    fontSize: isWeb ? 24 : 20,
-    fontWeight: "bold",
-    color: "#FFFFFF",
+    fontSize: isWeb ? 23 : 21,
+    fontWeight: "700",
+    color: "#18181B",
     textAlign: "center",
+    letterSpacing: -0.3,
   },
   emailSubtitle: {
-    fontSize: 13,
-    color: "#DBEAFE",
+    fontSize: 13.5,
+    color: "#71717A",
     marginTop: 4,
+    textAlign: "center",
   },
-  badgeRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 12,
+  menuList: {
+    gap: 11,
   },
-  profileBadge: {
-    backgroundColor: "rgba(255,255,255,0.2)",
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 20,
-  },
-  profileBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  sectionList: {
-    gap: 12,
-  },
-  accordionCard: {
+  menuCard: {
     width: "100%",
-    backgroundColor: "#F8FAFC",
-    borderRadius: 16,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: "#CBD5E1",
+    borderColor: "rgba(24, 24, 27, 0.04)",
+    boxShadow: "0px 4px 16px rgba(24, 24, 27, 0.035)",
+    elevation: 1,
     overflow: "hidden",
   },
-  accordionHeader: {
+  menuRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 15,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
-  accordionLeft: {
+  rowPressed: {
+    opacity: 0.75,
+  },
+  menuLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 14,
     flex: 1,
+    minWidth: 0,
   },
-  accordionIconBox: {
+  menuIconCircle: {
     width: 40,
     height: 40,
-    borderRadius: 12,
-    backgroundColor: "#EFF6FF",
+    borderRadius: 999,
+    backgroundColor: "#F9F9FB",
+    borderWidth: 1,
+    borderColor: "#F1F1F4",
     alignItems: "center",
     justifyContent: "center",
   },
-  accordionTitle: {
+  menuTitle: {
     fontSize: 15,
-    fontWeight: "700",
-    color: "#172033",
-  },
-  accordionSubtitle: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
+    fontWeight: "500",
+    color: "#18181B",
+    flexShrink: 1,
   },
   accordionBody: {
     paddingHorizontal: 16,
     paddingBottom: 16,
     borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
+    borderTopColor: "#F4F4F5",
     backgroundColor: "#FFFFFF",
   },
-  locationDescription: {
-    color: "#64748B",
-    fontSize: 12,
+  helperDescription: {
+    color: "#71717A",
+    fontSize: 12.5,
     lineHeight: 18,
     marginTop: 12,
   },
   infoItem: {
     borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
-    paddingVertical: 12,
+    borderBottomColor: "#F4F4F5",
+    paddingVertical: 11,
   },
   infoItemLast: {
     borderBottomWidth: 0,
-    paddingBottom: 4,
+    paddingBottom: 2,
   },
   label: {
-    fontSize: 11,
-    color: "#64748B",
-    marginBottom: 4,
+    fontSize: 11.5,
+    color: "#71717A",
+    marginBottom: 3,
   },
   value: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#172033",
+    color: "#18181B",
   },
   orderStatusLabel: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#2563EB",
+    color: "#5B4EF5",
     marginTop: 2,
+  },
+  inlineLinkBtn: {
+    marginTop: 12,
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: "#F0EEFF",
+  },
+  inlineLinkText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#5B4EF5",
   },
   errorText: {
     marginTop: 12,
     color: "#B91C1C",
     fontSize: 13,
   },
-  locationButton: {
+  actionButton: {
     minHeight: 44,
     marginTop: 14,
-    borderRadius: 12,
-    backgroundColor: "#2563EB",
+    borderRadius: 999,
+    backgroundColor: "#18181B",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
-  locationButtonMuted: {
+  actionButtonMuted: {
     opacity: 0.7,
   },
-  locationButtonText: {
+  actionButtonText: {
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: "700",
-  },
-  signOutButton: {
-    height: 48,
-    marginTop: 14,
-    borderRadius: 12,
-    backgroundColor: "#DC2626",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  signOutButtonMuted: {
-    opacity: 0.7,
-  },
-  signOutText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  bottomNav: {
-    position: "absolute",
-    bottom: 0,
-    width: "100%",
-    maxWidth: 1540,
-    height: 76,
-    backgroundColor: "#FFFFFF",
-    borderTopWidth: 1,
-    borderTopColor: "#CBD5E1",
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: isWeb ? 160 : 72,
-    alignSelf: "center",
-  },
-  navItem: {
-    width: 90,
-    height: 55,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  navActive: {
-    fontSize: 11,
-    fontWeight: "bold",
-    color: "#2563EB",
-    marginTop: 3,
-  },
-  navText: {
-    fontSize: 11,
-    color: "#64748B",
-    marginTop: 3,
   },
 });

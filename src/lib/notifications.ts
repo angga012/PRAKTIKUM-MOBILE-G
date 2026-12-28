@@ -64,7 +64,7 @@ export async function ensureAndroidNotificationChannel(): Promise<void> {
     name: "Notifikasi Utama",
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 250, 250, 250],
-    lightColor: "#2563EB",
+    lightColor: "#18181B",
   });
 }
 
@@ -320,6 +320,8 @@ export function resolveNotificationRoute(
 
   if (
     route === "/" ||
+    route === "/disukai" ||
+    route === "/pesanan" ||
     route === "/profil" ||
     route === "/notifications" ||
     route === "/explore"

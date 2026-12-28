@@ -13,11 +13,15 @@ import {
   View,
 } from "react-native";
 
-import { useNotifications } from "@/contexts/NotificationContext";
+import {
+  useNotifications,
+  type AppNotificationItem,
+} from "@/contexts/NotificationContext";
 import {
   cancelAllScheduledNotifications,
   DAILY_ID,
   getScheduledNotificationsAsync,
+  resolveNotificationRoute,
   scheduleLocalNotification,
   sendImmediateLocalNotification,
   sendRemotePushTestNotification,
@@ -45,7 +49,12 @@ export default function NotificationsScreen() {
     tokenError,
     lastNotification,
     lastResponseData,
+    inbox,
+    unreadCount,
     registerPushToken,
+    markAsRead,
+    markAllAsRead,
+    clearInbox,
   } = useNotifications();
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -185,6 +194,16 @@ export default function NotificationsScreen() {
     }
   }
 
+  const handleOpenInboxItem = (item: AppNotificationItem) => {
+    void markAsRead(item.id);
+    if (item.route) {
+      resolveNotificationRoute({
+        route: item.route,
+        ...(item.params ?? {}),
+      });
+    }
+  };
+
   return (
     <View style={styles.outerContainer}>
       <View style={styles.container}>
@@ -192,7 +211,7 @@ export default function NotificationsScreen() {
           <Pressable style={styles.backButton} onPress={handleKembali}>
             <Ionicons name="arrow-back" size={23} color="#172033" />
           </Pressable>
-          <Text style={styles.headerTitle}>Pemberitahuan & Push</Text>
+          <Text style={styles.headerTitle}>Notifikasi</Text>
           <View style={styles.headerSpace} />
         </View>
 
@@ -201,6 +220,121 @@ export default function NotificationsScreen() {
           contentContainerStyle={styles.scrollContent}
         >
           <View style={styles.content}>
+            <View style={styles.card}>
+              <View style={styles.inboxHeader}>
+                <View>
+                  <Text style={styles.cardTitle}>
+                    Notifikasi Masuk ({inbox.length})
+                  </Text>
+                  <Text style={styles.inboxSub}>
+                    {unreadCount > 0
+                      ? `${unreadCount} notifikasi belum dibaca`
+                      : "Semua notifikasi sudah dibaca"}
+                  </Text>
+                </View>
+
+                {inbox.length > 0 && (
+                  <View style={styles.inboxActions}>
+                    {unreadCount > 0 && (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => void markAllAsRead()}
+                        style={styles.inboxActionBtn}
+                      >
+                        <Text style={styles.inboxActionText}>
+                          Tandai Dibaca
+                        </Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => void clearInbox()}
+                      style={styles.inboxClearBtn}
+                    >
+                      <Text style={styles.inboxClearText}>Hapus</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+
+              {inbox.length === 0 ? (
+                <View style={styles.inboxEmpty}>
+                  <Ionicons
+                    name="notifications-off-outline"
+                    size={26}
+                    color="#71717A"
+                  />
+                  <Text style={styles.inboxEmptyText}>
+                    Belum ada notifikasi masuk. Notifikasi akan muncul otomatis
+                    saat kamu menyukai atau berhasil menyewa alat.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.inboxList}>
+                  {inbox.map((item) => {
+                    const iconName: keyof typeof Ionicons.glyphMap =
+                      item.type === "like"
+                        ? "heart"
+                        : item.type === "rent"
+                          ? "checkmark-circle"
+                          : "notifications";
+                    const iconColor =
+                      item.type === "like"
+                        ? "#7B6EF6"
+                        : item.type === "rent"
+                          ? "#16A34A"
+                          : "#18181B";
+                    const iconBg =
+                      item.type === "like"
+                        ? "#F0EEFF"
+                        : item.type === "rent"
+                          ? "#ECFDF5"
+                          : "#F4F4F5";
+
+                    return (
+                      <Pressable
+                        key={item.id}
+                        accessibilityRole="button"
+                        onPress={() => handleOpenInboxItem(item)}
+                        style={({ pressed }) => [
+                          styles.inboxItem,
+                          !item.read && styles.inboxItemUnread,
+                          pressed && styles.buttonMuted,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.inboxIconCircle,
+                            { backgroundColor: iconBg },
+                          ]}
+                        >
+                          <Ionicons
+                            name={iconName}
+                            size={18}
+                            color={iconColor}
+                          />
+                        </View>
+
+                        <View style={styles.inboxItemBody}>
+                          <View style={styles.inboxItemTop}>
+                            <Text style={styles.inboxItemTitle}>
+                              {item.title}
+                            </Text>
+                            <Text style={styles.inboxItemTime}>
+                              {item.createdAt}
+                            </Text>
+                          </View>
+                          <Text style={styles.inboxItemText}>{item.body}</Text>
+                        </View>
+
+                        {!item.read && <View style={styles.unreadDot} />}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Pendaftaran Token Push</Text>
               <View style={styles.infoRow}>
@@ -322,7 +456,7 @@ export default function NotificationsScreen() {
                   pressed && styles.buttonMuted,
                 ]}
               >
-                <Ionicons name="time-outline" size={18} color="#2563EB" />
+                <Ionicons name="time-outline" size={18} color="#18181B" />
                 <Text style={styles.secondaryButtonText}>
                   Notifikasi 5 Detik
                 </Text>
@@ -352,7 +486,7 @@ export default function NotificationsScreen() {
                     onPress={() => void refreshScheduled()}
                     style={styles.refreshLink}
                   >
-                    <Ionicons name="sync-outline" size={15} color="#2563EB" />
+                    <Ionicons name="sync-outline" size={15} color="#18181B" />
                     <Text style={styles.refreshLinkText}>Muat Ulang</Text>
                   </Pressable>
                 </View>
@@ -585,8 +719,8 @@ const styles = StyleSheet.create({
   tokenText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#1E40AF",
-    backgroundColor: "#EFF6FF",
+    color: "#18181B",
+    backgroundColor: "#F4F4F5",
     padding: 10,
     borderRadius: 8,
   },
@@ -617,8 +751,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
   },
   presetChipActive: {
-    borderColor: "#2563EB",
-    backgroundColor: "#EFF6FF",
+    borderColor: "#18181B",
+    backgroundColor: "#F4F4F5",
   },
   presetChipText: {
     fontSize: 12,
@@ -626,7 +760,7 @@ const styles = StyleSheet.create({
     color: "#475569",
   },
   presetChipTextActive: {
-    color: "#2563EB",
+    color: "#18181B",
   },
   inputLabel: {
     fontSize: 12,
@@ -671,7 +805,7 @@ const styles = StyleSheet.create({
   refreshLinkText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#2563EB",
+    color: "#18181B",
   },
   emptyScheduledText: {
     fontSize: 12,
@@ -694,7 +828,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     marginTop: 12,
     borderRadius: 10,
-    backgroundColor: "#2563EB",
+    backgroundColor: "#18181B",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -705,9 +839,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
     marginTop: 10,
     borderRadius: 10,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: "#F4F4F5",
     borderWidth: 1,
-    borderColor: "#2563EB",
+    borderColor: "#18181B",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -736,7 +870,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   secondaryButtonText: {
-    color: "#2563EB",
+    color: "#18181B",
     fontSize: 14,
     fontWeight: "700",
   },
@@ -767,5 +901,115 @@ const styles = StyleSheet.create({
     color: "#B91C1C",
     fontSize: 13,
     fontWeight: "600",
+  },
+  inboxHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: 10,
+    marginBottom: 12,
+    flexWrap: "wrap",
+  },
+  inboxSub: {
+    fontSize: 12,
+    color: "#64748B",
+  },
+  inboxActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  inboxActionBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+  },
+  inboxActionText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  inboxClearBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+  },
+  inboxClearText: {
+    color: "#DC2626",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  inboxEmpty: {
+    alignItems: "center",
+    paddingVertical: 18,
+    paddingHorizontal: 12,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    gap: 8,
+  },
+  inboxEmptyText: {
+    fontSize: 12.5,
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 18,
+  },
+  inboxList: {
+    gap: 8,
+  },
+  inboxItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  inboxItemUnread: {
+    borderColor: "#18181B",
+  },
+  inboxIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inboxItemBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  inboxItemTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  inboxItemTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  inboxItemTime: {
+    fontSize: 11,
+    color: "#71717A",
+  },
+  inboxItemText: {
+    fontSize: 12,
+    color: "#52525B",
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: "#F04426",
   },
 });
