@@ -36,7 +36,7 @@ export const styles = StyleSheet.create({
 
   greeting: {
     fontSize: 13,
-    color: "rgba(255, 255, 255, 0.88)",
+    color: "#52525B",
     fontWeight: "500",
     marginBottom: 2,
   },
@@ -44,7 +44,7 @@ export const styles = StyleSheet.create({
   welcome: {
     fontSize: isWeb ? 22 : 18,
     fontWeight: "700",
-    color: "#FFFFFF",
+    color: "#18181B",
     lineHeight: isWeb ? 28 : 23,
   },
 

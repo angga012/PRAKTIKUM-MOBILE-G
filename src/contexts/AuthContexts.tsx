@@ -184,6 +184,40 @@ export function AuthProvider({ children }: PropsWithChildren) {
           setError(msg);
           return msg;
         }
+
+        const { data: adminSignInData, error: adminSignInError } =
+          await supabase.auth.signInWithPassword({
+            email: normalized,
+            password,
+          });
+
+        if (!adminSignInError && adminSignInData.session) {
+          await setStoredAdminSession(false);
+          setSession(adminSignInData.session);
+          return null;
+        }
+
+        // Jika akun admin belum dibuat di Supabase Auth, coba daftarkan otomatis
+        const { data: adminSignUpData } = await supabase.auth.signUp({
+          email: normalized,
+          password,
+          options: {
+            data: {
+              role: "admin",
+              name: "Administrator",
+              status: "Admin",
+              campus: "-",
+            },
+          },
+        });
+
+        if (adminSignUpData.session) {
+          await setStoredAdminSession(false);
+          setSession(adminSignUpData.session);
+          return null;
+        }
+
+        // Fallback lokal agar admin tetap bisa masuk bila konfirmasi email Supabase aktif
         await setStoredAdminSession(true);
         setSession(createLocalAdminSession());
         return null;

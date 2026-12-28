@@ -6,6 +6,15 @@ export type PickedImage = {
   name: string;
 };
 
+async function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function pickImageFile(): Promise<PickedImage | null> {
   const result = await DocumentPicker.getDocumentAsync({
     type: "image/*",
@@ -20,13 +29,21 @@ export async function pickImageFile(): Promise<PickedImage | null> {
     asset.file &&
     typeof FileReader !== "undefined"
   ) {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? asset.uri));
-      reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
-      reader.readAsDataURL(asset.file as Blob);
-    });
-    return { uri: dataUrl, name: asset.name };
+    const dataUrl = await readBlobAsDataUrl(asset.file as Blob);
+    return { uri: dataUrl || asset.uri, name: asset.name };
+  }
+
+  if (typeof FileReader !== "undefined") {
+    try {
+      const response = await fetch(asset.uri);
+      const blob = await response.blob();
+      const dataUrl = await readBlobAsDataUrl(blob);
+      if (dataUrl.startsWith("data:")) {
+        return { uri: dataUrl, name: asset.name };
+      }
+    } catch {
+      // Gunakan URI lokal jika konversi tidak tersedia
+    }
   }
 
   return { uri: asset.uri, name: asset.name };

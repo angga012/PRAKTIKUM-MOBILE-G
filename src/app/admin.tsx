@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
-import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Modal,
@@ -13,6 +13,8 @@ import {
   TextInput,
   View,
 } from "react-native";
+
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FloatingBottomNav from "@/components/FloatingBottomNav";
 import { useAlat } from "@/contexts/AlatContext";
@@ -35,12 +37,21 @@ const KATEGORI_LIST = [
 ];
 
 export default function AdminScreen() {
+  const insets = useSafeAreaInsets();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
-  const { isAdmin, session, signOut } = useAuth();
-  const { alatList, addAlat, updateAlat, deleteAlat, resetAlat } = useAlat();
+  const { isAdmin } = useAuth();
+  const { alatList, refreshAlat, addAlat, updateAlat, deleteAlat, resetAlat } =
+    useAlat();
   const { pushInAppNotification } = useNotifications();
-  const { qrisImage, setQrisImage, pesananList, updateStatusPesanan } =
+  const { qrisImage, setQrisImage, pesananList, refreshSewa, updateStatusPesanan } =
     useSewa();
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAlat();
+      void refreshSewa();
+    }, [refreshAlat, refreshSewa]),
+  );
 
   const [activeTab, setActiveTab] = useState<"katalog" | "posting" | "pesanan">(
     tab === "posting" ? "posting" : tab === "pesanan" ? "pesanan" : "katalog",
@@ -104,7 +115,6 @@ export default function AdminScreen() {
     );
   }
 
-  const totalStok = alatList.reduce((sum, item) => sum + item.stok, 0);
   const filteredAlat = alatList.filter((item) => {
     const matchCategory =
       selectedKategori === "Semua" || item.kategori === selectedKategori;
@@ -207,9 +217,11 @@ export default function AdminScreen() {
 
       resetPostForm();
       setActiveTab("katalog");
-      setFeedback(`Barang "${cleanNama}" berhasil diposting untuk disewa!`);
-    } catch {
-      setPostError("Gagal memposting barang.");
+      setFeedback(`Barang "${cleanNama}" berhasil diposting ke database!`);
+    } catch (error: unknown) {
+      setPostError(
+        error instanceof Error ? error.message : "Gagal memposting barang.",
+      );
     } finally {
       setIsPosting(false);
     }
@@ -232,43 +244,35 @@ export default function AdminScreen() {
       if (!picked) return;
       await setQrisImage(picked.uri);
       setFeedback("Foto QRIS pembayaran berhasil diperbarui.");
-    } catch {
-      setFeedback("Gagal memilih foto QRIS.");
+    } catch (error: unknown) {
+      setFeedback(
+        error instanceof Error ? error.message : "Gagal memperbarui foto QRIS.",
+      );
     }
   }
 
   async function handleOrderStatus(order: PesananSewa, nextStatus: StatusSewa) {
-    const wasActive =
-      order.status === "Menunggu Verifikasi" || order.status === "Disewa";
-    const willReturnStock =
-      wasActive && (nextStatus === "Ditolak" || nextStatus === "Selesai");
+    try {
+      await updateStatusPesanan(order.id, nextStatus);
+      await refreshAlat();
 
-    await updateStatusPesanan(order.id, nextStatus);
-
-    if (willReturnStock) {
-      const targetAlat = alatList.find((a) => a.id === order.alatId);
-      if (targetAlat) {
-        await updateAlat(targetAlat.id, {
-          nama: targetAlat.nama,
-          kategori: targetAlat.kategori,
-          hargaSewa: targetAlat.hargaSewa,
-          stok: targetAlat.stok + order.jumlah,
-          deskripsi: targetAlat.deskripsi,
-          gambar: targetAlat.gambar,
+      if (nextStatus === "Disewa") {
+        void pushInAppNotification({
+          type: "rent",
+          title: "Sewa Disetujui",
+          body: `Penyewaan ${order.alatNama} (${order.jumlah} unit, ${order.hari} hari) telah disetujui.`,
+          route: "/pesanan",
         });
       }
-    }
 
-    if (nextStatus === "Disewa") {
-      void pushInAppNotification({
-        type: "rent",
-        title: "Sewa Disetujui",
-        body: `Penyewaan ${order.alatNama} (${order.jumlah} unit, ${order.hari} hari) telah disetujui.`,
-        route: "/pesanan",
-      });
+      setFeedback(`Pesanan ${order.alatNama} diubah menjadi "${nextStatus}".`);
+    } catch (error: unknown) {
+      setFeedback(
+        error instanceof Error
+          ? error.message
+          : "Gagal memperbarui status pesanan.",
+      );
     }
-
-    setFeedback(`Pesanan ${order.alatNama} diubah menjadi "${nextStatus}".`);
   }
 
   async function handleSave() {
@@ -305,15 +309,21 @@ export default function AdminScreen() {
       gambar: cleanGambar,
     };
 
-    if (editingId !== null) {
-      await updateAlat(editingId, payload);
-      setFeedback(`Data "${cleanNama}" berhasil diperbarui.`);
-    } else {
-      await addAlat(payload);
-      setFeedback(`Alat baru "${cleanNama}" berhasil ditambahkan.`);
-    }
+    try {
+      if (editingId !== null) {
+        await updateAlat(editingId, payload);
+        setFeedback(`Data "${cleanNama}" berhasil diperbarui.`);
+      } else {
+        await addAlat(payload);
+        setFeedback(`Alat baru "${cleanNama}" berhasil ditambahkan.`);
+      }
 
-    setModalVisible(false);
+      setModalVisible(false);
+    } catch (error: unknown) {
+      setFormError(
+        error instanceof Error ? error.message : "Gagal menyimpan data alat.",
+      );
+    }
   }
 
   function requestDelete(item: Alat) {
@@ -341,142 +351,79 @@ export default function AdminScreen() {
   }
 
   async function handleReset() {
-    await resetAlat();
-    setConfirmDeleteId(null);
-    setFeedback("Semua data alat berhasil dikosongkan.");
+    try {
+      await resetAlat();
+      setConfirmDeleteId(null);
+      setFeedback("Semua data alat berhasil dikosongkan.");
+    } catch (error: unknown) {
+      setFeedback(
+        error instanceof Error
+          ? error.message
+          : "Gagal mengosongkan data alat.",
+      );
+    }
   }
+
+  const isKonfirmasiView = activeTab === "pesanan";
+  const topPadding = isWeb ? 28 : Math.max(insets.top + 12, 24);
 
   return (
     <View style={styles.outerContainer}>
       <View style={styles.container}>
-        <View style={styles.header}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              router.canGoBack() ? router.back() : router.replace("/")
-            }
-            style={styles.iconButton}
-          >
-            <Ionicons name="arrow-back" size={22} color="#172033" />
-          </Pressable>
-
-          <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Panel Admin</Text>
-            <View style={styles.roleBadge}>
-              <Text style={styles.roleBadgeText}>ADMIN</Text>
-            </View>
-          </View>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Keluar"
-            onPress={() => void signOut()}
-            style={styles.logoutIconButton}
-          >
-            <Ionicons name="log-out-outline" size={20} color="#DC2626" />
-          </Pressable>
-        </View>
-
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
         >
-          <View style={styles.content}>
-            <View style={styles.banner}>
-              <View style={styles.bannerTextWrap}>
-                <Text style={styles.bannerTitle}>Kelola Katalog Alat</Text>
-                <Text style={styles.bannerSubtitle}>
-                  Masuk sebagai {session?.user.email ?? "Admin"}. Tambah, ubah,
-                  atau hapus alat yang tampil di halaman pengguna.
-                </Text>
+          <View style={[styles.content, { paddingTop: topPadding }]}>
+            {isKonfirmasiView ? (
+              <View style={styles.konfirmasiHeader}>
+                <Text style={styles.konfirmasiEyebrow}>Verifikasi & QRIS</Text>
+                <Text style={styles.konfirmasiTitle}>Konfirmasi Pesanan</Text>
               </View>
-              <View style={styles.bannerIconBox}>
-                <Ionicons
-                  name="shield-checkmark-outline"
-                  size={34}
-                  color="#FFFFFF"
-                />
-              </View>
-            </View>
-
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryCard}>
-                <View style={styles.summaryIcon}>
-                  <Ionicons
-                    name="construct-outline"
-                    size={20}
-                    color="#18181B"
-                  />
+            ) : (
+              <>
+                <View style={styles.konfirmasiHeader}>
+                  <Text style={styles.konfirmasiEyebrow}>Kelola Katalog</Text>
+                  <Text style={styles.konfirmasiTitle}>Posting Barang</Text>
                 </View>
-                <View>
-                  <Text style={styles.summaryNumber}>{alatList.length}</Text>
-                  <Text style={styles.summaryLabel}>Jenis Alat</Text>
+
+                <View style={styles.tabRow}>
+                  <Pressable
+                    onPress={() => setActiveTab("katalog")}
+                    style={[
+                      styles.tabBtn,
+                      activeTab === "katalog" && styles.tabBtnActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabBtnText,
+                        activeTab === "katalog" && styles.tabBtnTextActive,
+                      ]}
+                    >
+                      Katalog ({alatList.length})
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setActiveTab("posting")}
+                    style={[
+                      styles.tabBtn,
+                      activeTab === "posting" && styles.tabBtnActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabBtnText,
+                        activeTab === "posting" && styles.tabBtnTextActive,
+                      ]}
+                    >
+                      Posting Barang
+                    </Text>
+                  </Pressable>
                 </View>
-              </View>
-
-              <View style={styles.summaryCard}>
-                <View style={styles.summaryIcon}>
-                  <Ionicons name="cube-outline" size={20} color="#18181B" />
-                </View>
-                <View>
-                  <Text style={styles.summaryNumber}>{totalStok}</Text>
-                  <Text style={styles.summaryLabel}>Total Stok Unit</Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.tabRow}>
-              <Pressable
-                onPress={() => setActiveTab("katalog")}
-                style={[
-                  styles.tabBtn,
-                  activeTab === "katalog" && styles.tabBtnActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tabBtnText,
-                    activeTab === "katalog" && styles.tabBtnTextActive,
-                  ]}
-                >
-                  Katalog ({alatList.length})
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setActiveTab("posting")}
-                style={[
-                  styles.tabBtn,
-                  activeTab === "posting" && styles.tabBtnActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tabBtnText,
-                    activeTab === "posting" && styles.tabBtnTextActive,
-                  ]}
-                >
-                  Posting Barang
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setActiveTab("pesanan")}
-                style={[
-                  styles.tabBtn,
-                  activeTab === "pesanan" && styles.tabBtnActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tabBtnText,
-                    activeTab === "pesanan" && styles.tabBtnTextActive,
-                  ]}
-                >
-                  Pesanan ({pesananList.length})
-                </Text>
-              </Pressable>
-            </View>
+              </>
+            )}
 
             {feedback && (
               <View style={styles.feedbackBox}>
@@ -1160,7 +1107,13 @@ export default function AdminScreen() {
           </View>
         </Modal>
         <FloatingBottomNav
-          activeTab={activeTab === "posting" ? "posting" : undefined}
+          activeTab={
+            activeTab === "posting"
+              ? "posting"
+              : activeTab === "pesanan"
+                ? "konfirmasi"
+                : undefined
+          }
         />
       </View>
     </View>
@@ -1240,6 +1193,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: isWeb ? 40 : 16,
     paddingTop: 20,
     gap: 14,
+  },
+  konfirmasiHeader: {
+    marginBottom: 4,
+  },
+  konfirmasiEyebrow: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#71717A",
+    marginBottom: 3,
+  },
+  konfirmasiTitle: {
+    fontSize: isWeb ? 26 : 23,
+    fontWeight: "800",
+    color: "#18181B",
+    letterSpacing: -0.4,
   },
   banner: {
     backgroundColor: "#18181B",

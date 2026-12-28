@@ -1,8 +1,8 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
@@ -64,15 +64,22 @@ function getInitials(name: string): string {
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { isAdmin, session } = useAuth();
-  const { alatList } = useAlat();
+  const { alatList, refreshAlat } = useAlat();
   const { isAlatLiked, toggleAlatLike, isApiToolLiked, toggleApiToolLike } =
     useFavorites();
   const { unreadCount } = useNotifications();
 
-  const userName =
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAlat();
+    }, [refreshAlat]),
+  );
+
+  const rawUserName =
     (typeof session?.user.user_metadata?.name === "string" &&
       session.user.user_metadata.name.trim()) ||
     (isAdmin ? "Admin" : "Pengguna");
+  const userName = isAdmin ? "Admin" : rawUserName;
   const avatarUrl =
     typeof session?.user.user_metadata?.avatar_url === "string" &&
     session.user.user_metadata.avatar_url.trim().length > 0
@@ -323,11 +330,14 @@ export default function HomeScreen() {
           </View>
 
           <View style={homeStyles.heroCard}>
-            <Text style={homeStyles.heroTitle}>Temukan Alat Terbaikmu</Text>
+            <Text style={homeStyles.heroTitle}>
+              {isAdmin ? "Panel Kelola Alat" : "Temukan Alat Terbaikmu"}
+            </Text>
 
             <Text style={homeStyles.heroSubtitle}>
-              Jelajahi berbagai peralatan kerja berkualitas dengan harga sewa
-              transparan & siap pakai.
+              {isAdmin
+                ? "Kelola katalog alat, posting barang baru, dan konfirmasi pengajuan sewa pengguna."
+                : "Jelajahi berbagai peralatan kerja berkualitas dengan harga sewa transparan & siap pakai."}
             </Text>
           </View>
 
@@ -336,7 +346,11 @@ export default function HomeScreen() {
             <TextInput
               value={searchQuery}
               onChangeText={setSearchQuery}
-              placeholder="Cari nama alat, kategori..."
+              placeholder={
+                isAdmin
+                  ? "Cari alat di katalog..."
+                  : "Cari nama alat, kategori..."
+              }
               placeholderTextColor="#71717A"
               returnKeyType="search"
               style={homeStyles.searchInput}

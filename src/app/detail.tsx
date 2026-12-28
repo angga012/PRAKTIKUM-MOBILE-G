@@ -107,7 +107,7 @@ export default function DetailScreen() {
     deskripsi?: string;
     gambar?: string;
   }>();
-  const { alatList, updateAlat } = useAlat();
+  const { alatList, refreshAlat } = useAlat();
   const { isAdmin, session } = useAuth();
   const {
     isAlatLiked,
@@ -304,7 +304,7 @@ export default function DetailScreen() {
     setIsSubmitting(true);
     try {
       await createPesanan({
-        alatId: alat.id,
+        alatId: isApiItem ? null : alat.id,
         alatNama: alat.nama,
         alatGambar: alat.gambar,
         penyewaNama,
@@ -316,14 +316,7 @@ export default function DetailScreen() {
       });
 
       if (!isApiItem) {
-        await updateAlat(alat.id, {
-          nama: alat.nama,
-          kategori: alat.kategori,
-          hargaSewa: alat.hargaSewa,
-          stok: alat.stok - qty,
-          deskripsi: alat.deskripsi,
-          gambar: alat.gambar,
-        });
+        await refreshAlat();
       } else {
         setApiStockOverride(Math.max(0, alat.stok - qty));
       }
@@ -337,10 +330,14 @@ export default function DetailScreen() {
 
       setModalVisible(false);
       setSuccessMsg(
-        `Pengajuan sewa ${alat.nama} (${qty} unit, ${days} hari) berhasil dikirim ke Admin! Cek status di Profil -> Riwayat Sewa.`,
+        `Pengajuan sewa ${alat.nama} (${qty} unit, ${days} hari) berhasil dikirim ke Admin! Cek status di menu Sewa.`,
       );
-    } catch {
-      setFormError("Gagal memproses pengajuan sewa.");
+    } catch (error: unknown) {
+      setFormError(
+        error instanceof Error
+          ? error.message
+          : "Gagal memproses pengajuan sewa.",
+      );
     } finally {
       setIsSubmitting(false);
     }

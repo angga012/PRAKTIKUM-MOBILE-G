@@ -97,6 +97,76 @@ create table if not exists public.pesanan_sewa (
   created_at timestamptz not null default now()
 );
 
+-- 5b. Trigger Otomatis Kurangi & Kembalikan Stok Alat Saat Pesanan Dibuat / Ditolak / Selesai
+create or replace function public.check_alat_stock_before_pesanan()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  current_stok integer;
+begin
+  if new.alat_id is not null then
+    select stok into current_stok
+    from public.alat
+    where id = new.alat_id
+    for update;
+
+    if current_stok is null then
+      raise exception 'Alat tidak ditemukan di katalog.';
+    end if;
+
+    if current_stok < new.jumlah then
+      raise exception 'Stok alat tidak mencukupi (tersisa % unit).', current_stok;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_check_alat_stock_before_pesanan on public.pesanan_sewa;
+create trigger trg_check_alat_stock_before_pesanan
+  before insert on public.pesanan_sewa
+  for each row execute procedure public.check_alat_stock_before_pesanan();
+
+create or replace function public.sync_alat_stock_after_pesanan()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    if new.alat_id is not null then
+      update public.alat
+      set stok = greatest(0, stok - new.jumlah)
+      where id = new.alat_id;
+    end if;
+    return new;
+  end if;
+
+  if tg_op = 'UPDATE' then
+    if new.alat_id is not null
+      and old.status in ('Menunggu Verifikasi', 'Disewa')
+      and new.status in ('Ditolak', 'Selesai')
+    then
+      update public.alat
+      set stok = stok + new.jumlah
+      where id = new.alat_id;
+    end if;
+    return new;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_alat_stock_after_pesanan on public.pesanan_sewa;
+create trigger trg_sync_alat_stock_after_pesanan
+  after insert or update of status on public.pesanan_sewa
+  for each row execute procedure public.sync_alat_stock_after_pesanan();
+
 -- 6. Tabel Pengaturan Pembayaran (QRIS)
 create table if not exists public.pengaturan_pembayaran (
   id integer primary key default 1 check (id = 1),
@@ -160,9 +230,10 @@ create policy "User memperbarui profil sendiri"
 
 -- Alat
 drop policy if exists "Authenticated user dapat membaca alat" on public.alat;
-create policy "Authenticated user dapat membaca alat"
+drop policy if exists "Semua user dapat membaca alat" on public.alat;
+create policy "Semua user dapat membaca alat"
   on public.alat for select
-  to authenticated
+  to anon, authenticated
   using (true);
 
 drop policy if exists "Hanya admin kelola alat" on public.alat;
@@ -194,9 +265,10 @@ create policy "Hanya admin ubah status pesanan"
 
 -- Pengaturan Pembayaran (QRIS)
 drop policy if exists "Semua user login dapat melihat QRIS" on public.pengaturan_pembayaran;
-create policy "Semua user login dapat melihat QRIS"
+drop policy if exists "Semua user dapat melihat QRIS" on public.pengaturan_pembayaran;
+create policy "Semua user dapat melihat QRIS"
   on public.pengaturan_pembayaran for select
-  to authenticated
+  to anon, authenticated
   using (true);
 
 drop policy if exists "Hanya admin ubah QRIS" on public.pengaturan_pembayaran;
@@ -221,6 +293,33 @@ create policy "User kelola notifikasi sendiri"
   to authenticated
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- =========================================================
+-- AKTIFKAN SUPABASE REALTIME UNTUK SINKRONISASI ANTAR DEVICE
+-- =========================================================
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'alat'
+  ) then
+    alter publication supabase_realtime add table public.alat;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'pesanan_sewa'
+  ) then
+    alter publication supabase_realtime add table public.pesanan_sewa;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'pengaturan_pembayaran'
+  ) then
+    alter publication supabase_realtime add table public.pengaturan_pembayaran;
+  end if;
+end $$;
 
 -- =========================================================
 -- OPSIONAL: JALANKAN SETELAH MEMBUAT USER ADMIN DI

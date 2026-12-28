@@ -11,6 +11,7 @@ export type BottomTabKey =
   | "beranda"
   | "disukai"
   | "posting"
+  | "konfirmasi"
   | "pesanan"
   | "profil";
 
@@ -53,6 +54,14 @@ const TABS: TabConfig[] = [
     adminOnly: true,
   },
   {
+    key: "konfirmasi",
+    label: "Konfirmasi",
+    route: "/admin?tab=pesanan",
+    icon: "checkmark-done-outline",
+    activeIcon: "checkmark-done",
+    adminOnly: true,
+  },
+  {
     key: "pesanan",
     label: "Sewa",
     route: "/pesanan",
@@ -82,6 +91,9 @@ export default function FloatingBottomNav({
   const myOrdersCount = pesananList.filter(
     (order) => order.penyewaEmail === userEmail,
   ).length;
+  const pendingOrdersCount = pesananList.filter(
+    (order) => order.status === "Menunggu Verifikasi",
+  ).length;
 
   const visibleTabs = TABS.filter(
     (tab) => (!tab.adminOnly || isAdmin) && (!tab.userOnly || !isAdmin),
@@ -109,9 +121,11 @@ export default function FloatingBottomNav({
           const badgeCount =
             tab.key === "pesanan"
               ? myOrdersCount
-              : tab.key === "disukai" && !isActive
-                ? totalLikedCount
-                : 0;
+              : tab.key === "konfirmasi"
+                ? pendingOrdersCount
+                : tab.key === "disukai" && !isActive
+                  ? totalLikedCount
+                  : 0;
 
           return (
             <Pressable

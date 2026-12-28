@@ -1,7 +1,8 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { useCallback } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -29,7 +30,13 @@ export default function PesananScreen() {
   const insets = useSafeAreaInsets();
   const isWeb = Platform.OS === "web";
   const { session } = useAuth();
-  const { pesananList } = useSewa();
+  const { pesananList, refreshSewa } = useSewa();
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshSewa();
+    }, [refreshSewa]),
+  );
 
   const userEmail = session?.user.email ?? "-";
   const myOrders = pesananList.filter(
