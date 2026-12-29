@@ -484,33 +484,7 @@ export default function AdminScreen() {
                 : "Posting Barang"}
           </Text>
 
-          {!isKonfirmasiView ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                activeTab === "katalog"
-                  ? "Buka Posting Barang"
-                  : "Kelola Katalog Alat"
-              }
-              onPress={() =>
-                setActiveTab((prev) =>
-                  prev === "katalog" ? "posting" : "katalog",
-                )
-              }
-              style={({ pressed }) => [
-                styles.circleActionDarkBtn,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons
-                name={activeTab === "katalog" ? "add" : "settings"}
-                size={21}
-                color="#FFFFFF"
-              />
-            </Pressable>
-          ) : (
-            <View style={styles.headerSpacer} />
-          )}
+          <View style={styles.headerSpacer} />
         </View>
 
         <ScrollView
@@ -1473,11 +1447,13 @@ export default function AdminScreen() {
 
         <FloatingBottomNav
           activeTab={
-            activeTab === "posting" || activeTab === "katalog"
+            activeTab === "posting"
               ? "posting"
-              : activeTab === "pesanan"
-                ? "konfirmasi"
-                : undefined
+              : activeTab === "katalog"
+                ? "katalog"
+                : activeTab === "pesanan"
+                  ? "konfirmasi"
+                  : undefined
           }
         />
       </View>
@@ -1535,16 +1511,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     boxShadow: "0px 4px 12px rgba(17, 24, 39, 0.06)",
     elevation: 2,
-  },
-  circleActionDarkBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 999,
-    backgroundColor: "#18181B",
-    justifyContent: "center",
-    alignItems: "center",
-    boxShadow: "0px 6px 16px rgba(24, 24, 27, 0.22)",
-    elevation: 4,
   },
   headerBarTitle: {
     fontSize: 17,

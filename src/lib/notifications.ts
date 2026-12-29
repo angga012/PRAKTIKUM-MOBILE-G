@@ -330,9 +330,11 @@ export function resolveNotificationRoute(
       ? "pesanan"
       : route.includes("tab=posting")
         ? "posting"
-        : typeof data.tab === "string"
-          ? data.tab
-          : undefined;
+        : route.includes("tab=katalog")
+          ? "katalog"
+          : typeof data.tab === "string"
+            ? data.tab
+            : undefined;
     router.push(
       tabFromQuery
         ? { pathname: "/admin", params: { tab: tabFromQuery } }

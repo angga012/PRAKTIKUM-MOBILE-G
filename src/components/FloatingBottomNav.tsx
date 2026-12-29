@@ -11,6 +11,7 @@ export type BottomTabKey =
   | "beranda"
   | "disukai"
   | "posting"
+  | "katalog"
   | "konfirmasi"
   | "pesanan"
   | "profil";
@@ -51,6 +52,14 @@ const TABS: TabConfig[] = [
     route: "/admin?tab=posting",
     icon: "add-circle-outline",
     activeIcon: "add-circle",
+    adminOnly: true,
+  },
+  {
+    key: "katalog",
+    label: "Katalog",
+    route: "/admin?tab=katalog",
+    icon: "albums-outline",
+    activeIcon: "albums",
     adminOnly: true,
   },
   {
@@ -166,7 +175,13 @@ export default function FloatingBottomNav({
               </View>
 
               {isActive && (
-                <Text style={navStyles.activeLabel} numberOfLines={1}>
+                <Text
+                  style={[
+                    navStyles.activeLabel,
+                    isAdmin && navStyles.activeLabelCompact,
+                  ]}
+                  numberOfLines={1}
+                >
                   {tab.label}
                 </Text>
               )}
@@ -202,8 +217,9 @@ const navStyles = StyleSheet.create({
     elevation: 10,
   },
   pillContainerAdmin: {
-    maxWidth: 396,
+    maxWidth: 420,
     gap: 2,
+    paddingHorizontal: 5,
   },
   tabItem: {
     height: 46,
@@ -216,8 +232,8 @@ const navStyles = StyleSheet.create({
     gap: 8,
   },
   tabItemCompact: {
-    minWidth: 44,
-    paddingHorizontal: 11,
+    minWidth: 40,
+    paddingHorizontal: 9,
   },
   tabItemActive: {
     backgroundColor: "#18181B",
@@ -226,8 +242,9 @@ const navStyles = StyleSheet.create({
     elevation: 4,
   },
   tabItemActiveCompact: {
-    paddingHorizontal: 14,
-    gap: 6,
+    paddingHorizontal: 12,
+    gap: 5,
+    flexShrink: 1,
   },
   tabPressed: {
     opacity: 0.84,
@@ -242,6 +259,9 @@ const navStyles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "700",
+  },
+  activeLabelCompact: {
+    fontSize: 12.5,
   },
   badge: {
     position: "absolute",
