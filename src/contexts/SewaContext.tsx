@@ -79,6 +79,7 @@ type SewaContextValue = {
   setQrisImage: (uri: string | null) => Promise<void>;
   createPesanan: (input: CreatePesananInput) => Promise<PesananSewa>;
   updateStatusPesanan: (id: number, status: StatusSewa) => Promise<void>;
+  deletePesanan: (id: number) => Promise<void>;
   clearPesanan: () => Promise<void>;
 };
 
@@ -727,6 +728,23 @@ export function SewaProvider({ children }: PropsWithChildren) {
     });
   }
 
+  async function deletePesanan(id: number) {
+    const { error } = await supabase
+      .from("pesanan_sewa")
+      .delete()
+      .eq("id", id);
+
+    if (error) {
+      throw formatSupabaseError(
+        error,
+        "Gagal menghapus pesanan dari database Supabase.",
+      );
+    }
+
+    persistPesanan(prevOrdersRef.current.filter((item) => item.id !== id));
+    broadcastSewaSync();
+  }
+
   async function clearPesanan() {
     persistPesanan([]);
   }
@@ -740,6 +758,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
         setQrisImage,
         createPesanan,
         updateStatusPesanan,
+        deletePesanan,
         clearPesanan,
       }}
     >

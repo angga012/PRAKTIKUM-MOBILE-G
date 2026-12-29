@@ -38,7 +38,7 @@ const KATEGORI_LIST = [
   "Semua",
   "Peralatan Listrik",
   "Peralatan Kerja",
-  "Alat Berat Ringan",
+  "Peralatan Masak",
 ];
 const ORDER_STATUS_FILTERS: ("Semua" | StatusSewa)[] = [
   "Semua",
@@ -83,6 +83,7 @@ export default function AdminScreen() {
     pesananList,
     refreshSewa,
     updateStatusPesanan,
+    deletePesanan,
   } = useSewa();
 
   useFocusEffect(
@@ -110,6 +111,9 @@ export default function AdminScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<
+    number | null
+  >(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -341,6 +345,50 @@ export default function AdminScreen() {
     } finally {
       setUpdatingOrderId(null);
     }
+  }
+
+  async function performDeleteOrder(order: PesananSewa) {
+    if (updatingOrderId !== null) return;
+    setUpdatingOrderId(order.id);
+    try {
+      await deletePesanan(order.id);
+      if (
+        order.alatId !== null &&
+        (order.status === "Menunggu Verifikasi" || order.status === "Disewa")
+      ) {
+        adjustAlatStockLocal(order.alatId, order.jumlah);
+      }
+      setConfirmDeleteOrderId(null);
+      setFeedback(`Pesanan ${order.alatNama} telah dihapus.`);
+    } catch (error: unknown) {
+      setFeedback(
+        error instanceof Error ? error.message : "Gagal menghapus pesanan.",
+      );
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  }
+
+  function requestDeleteOrder(order: PesananSewa) {
+    if (isWeb) {
+      setConfirmDeleteOrderId(order.id);
+      return;
+    }
+
+    Alert.alert(
+      "Hapus Pesanan",
+      `Yakin ingin menghapus pesanan "${order.alatNama}" dari ${order.penyewaNama}?`,
+      [
+        { text: "Batal", style: "cancel" },
+        {
+          text: "Hapus",
+          style: "destructive",
+          onPress: () => {
+            void performDeleteOrder(order);
+          },
+        },
+      ],
+    );
   }
 
   async function handleSave() {
@@ -1315,6 +1363,49 @@ export default function AdminScreen() {
                               {isUpdating
                                 ? "Memproses..."
                                 : "Tandai Selesai (Kembalikan Stok)"}
+                            </Text>
+                          </Pressable>
+                        )}
+
+                        {confirmDeleteOrderId === order.id ? (
+                          <View style={styles.confirmRow}>
+                            <Text style={styles.confirmText}>
+                              Hapus pesanan ini?
+                            </Text>
+                            <View style={styles.confirmActions}>
+                              <Pressable
+                                onPress={() => setConfirmDeleteOrderId(null)}
+                                style={styles.cancelSmallBtn}
+                              >
+                                <Text style={styles.cancelSmallText}>Batal</Text>
+                              </Pressable>
+                              <Pressable
+                                disabled={isUpdating}
+                                onPress={() => void performDeleteOrder(order)}
+                                style={styles.confirmDeleteBtn}
+                              >
+                                <Text style={styles.confirmDeleteText}>
+                                  {isUpdating ? "Menghapus..." : "Ya, Hapus"}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        ) : (
+                          <Pressable
+                            disabled={isUpdating}
+                            onPress={() => requestDeleteOrder(order)}
+                            style={({ pressed }) => [
+                              styles.pillActionDanger,
+                              (isUpdating || pressed) && styles.pressed,
+                            ]}
+                          >
+                            <Ionicons
+                              name="trash-outline"
+                              size={16}
+                              color="#B91C1C"
+                            />
+                            <Text style={styles.pillActionDangerText}>
+                              Hapus
                             </Text>
                           </Pressable>
                         )}

@@ -33,7 +33,7 @@ const DEFAULT_CATEGORIES = [
   "Semua",
   "Peralatan Listrik",
   "Peralatan Kerja",
-  "Alat Berat Ringan",
+  "Peralatan Masak",
 ];
 
 function getTimeGreeting(): string {
