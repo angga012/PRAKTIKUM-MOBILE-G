@@ -54,6 +54,7 @@ type ExpoPushApiResponse = {
 };
 
 let androidChannelReady = false;
+let androidChannelPromise: Promise<void> | null = null;
 let cachedPermissionStatus: string | null = null;
 
 export function isValidExpoPushToken(token: string): boolean {
@@ -63,13 +64,29 @@ export function isValidExpoPushToken(token: string): boolean {
 export async function ensureAndroidNotificationChannel(): Promise<void> {
   if (Platform.OS !== "android" || androidChannelReady) return;
 
-  await Notifications.setNotificationChannelAsync(DEFAULT_CHANNEL_ID, {
-    name: "Notifikasi Utama",
-    importance: Notifications.AndroidImportance.MAX,
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: "#18181B",
-  });
-  androidChannelReady = true;
+  if (!androidChannelPromise) {
+    androidChannelPromise = (async () => {
+      try {
+        await Notifications.setNotificationChannelAsync(DEFAULT_CHANNEL_ID, {
+          name: "Notifikasi Utama",
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 250, 250, 250],
+          lightColor: "#18181B",
+        });
+        androidChannelReady = true;
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[notifications] Gagal menyiapkan channel notifikasi Android "${DEFAULT_CHANNEL_ID}": ${message}. Cek log native dengan: adb logcat -s AndroidRuntime:E ExpoModulesCore:E ReactNativeJS:E`,
+        );
+      } finally {
+        androidChannelPromise = null;
+      }
+    })();
+  }
+
+  await androidChannelPromise;
 }
 
 export async function ensureNotificationPermission(): Promise<string> {

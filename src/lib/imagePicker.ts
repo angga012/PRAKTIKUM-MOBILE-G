@@ -1,9 +1,12 @@
 import * as DocumentPicker from "expo-document-picker";
+import type * as ImagePickerType from "expo-image-picker";
 import { Platform } from "react-native";
 
 export type PickedImage = {
   uri: string;
   name: string;
+  mimeType?: string;
+  size?: number;
 };
 
 export type PickedDocument = {
@@ -17,6 +20,123 @@ export type PickImageOptions = {
   maxDimension?: number;
   quality?: number;
 };
+
+const LOGCAT_HINT =
+  "Cek log Android dengan: adb logcat -s ReactNativeJS:V ImagePicker:V ExpoImagePicker:V DocumentPicker:V";
+
+const MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/heic": "heic",
+  "image/heif": "heif",
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+};
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+function isPermissionError(message: string): boolean {
+  return /permission|denied|izin|not authorized|eacces|securityexception/i.test(
+    message,
+  );
+}
+
+function isMissingNativeModuleError(message: string): boolean {
+  return /cannot find native module|exponentimagepicker|native module.*null/i.test(
+    message,
+  );
+}
+
+function inferExtension(mimeType?: string | null, uri?: string): string {
+  if (mimeType) {
+    const normalized = mimeType.split(";")[0].trim().toLowerCase();
+    if (MIME_TO_EXT[normalized]) {
+      return MIME_TO_EXT[normalized];
+    }
+  }
+  if (uri) {
+    const cleanPath = uri.split("?")[0].split("#")[0];
+    const match = cleanPath.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+    if (match?.[1] && EXT_TO_MIME[match[1]]) {
+      return match[1] === "jpeg" ? "jpg" : match[1];
+    }
+  }
+  return "jpg";
+}
+
+function inferMimeType(
+  fileName?: string | null,
+  uri?: string,
+  mimeType?: string | null,
+): string | undefined {
+  if (mimeType?.trim()) {
+    return mimeType.split(";")[0].trim().toLowerCase();
+  }
+  const source = fileName || uri || "";
+  const cleanPath = source.split("?")[0].split("#")[0];
+  const match = cleanPath.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+  const ext = match?.[1];
+  return ext ? EXT_TO_MIME[ext] : undefined;
+}
+
+function buildPickedImage(
+  sourceLabel: string,
+  uri?: string | null,
+  name?: string | null,
+  mimeType?: string | null,
+  size?: number | null,
+): PickedImage | null {
+  const cleanUri = typeof uri === "string" ? uri.trim() : "";
+  if (!cleanUri) {
+    console.warn(
+      `[imagePicker] ${sourceLabel} tidak mengembalikan URI gambar yang valid. ${LOGCAT_HINT}`,
+    );
+    return null;
+  }
+
+  const resolvedMime = inferMimeType(name, cleanUri, mimeType);
+  const ext = inferExtension(resolvedMime, cleanUri);
+  const cleanName = name?.trim() || `image-${Date.now()}.${ext}`;
+  const resolvedSize =
+    typeof size === "number" && Number.isFinite(size) && size >= 0
+      ? size
+      : undefined;
+
+  return {
+    uri: cleanUri,
+    name: cleanName,
+    mimeType: resolvedMime,
+    size: resolvedSize,
+  };
+}
+
+function loadImagePickerModule(): typeof ImagePickerType | null {
+  try {
+    // Dimuat secara lazy agar APK lama tanpa native module expo-image-picker tidak crash saat startup.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("expo-image-picker") as typeof ImagePickerType;
+  } catch (error: unknown) {
+    const message = getErrorMessage(error);
+    console.warn(
+      `[imagePicker] Modul native expo-image-picker belum tersedia (${message}). Jalankan rebuild Android dev/preview build agar Photo Picker aktif. ${LOGCAT_HINT}`,
+    );
+    return null;
+  }
+}
 
 function compressWebImage(
   file: Blob,
@@ -57,31 +177,136 @@ function compressWebImage(
   });
 }
 
+async function pickImageWithDocumentPicker(
+  options?: PickImageOptions,
+): Promise<PickedImage | null> {
+  try {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: "image/*",
+      copyToCacheDirectory: true,
+    });
+
+    if (result.canceled) {
+      console.info(
+        "[imagePicker] Pemilihan gambar dibatalkan oleh pengguna (DocumentPicker).",
+      );
+      return null;
+    }
+
+    const asset = result.assets?.[0];
+    if (!asset) {
+      console.warn(
+        `[imagePicker] DocumentPicker tidak mengembalikan asset gambar. ${LOGCAT_HINT}`,
+      );
+      return null;
+    }
+
+    if (
+      Platform.OS === "web" &&
+      asset.file &&
+      typeof FileReader !== "undefined"
+    ) {
+      const compressed = await compressWebImage(
+        asset.file as Blob,
+        options?.maxDimension ?? 800,
+        options?.quality ?? 0.72,
+      );
+      return buildPickedImage(
+        "DocumentPicker(web)",
+        compressed,
+        asset.name,
+        "image/jpeg",
+        asset.size,
+      );
+    }
+
+    return buildPickedImage(
+      "DocumentPicker",
+      asset.uri,
+      asset.name,
+      asset.mimeType,
+      asset.size,
+    );
+  } catch (error: unknown) {
+    const message = getErrorMessage(error);
+    if (isPermissionError(message)) {
+      console.error(
+        `[imagePicker] Izin ditolak saat membuka DocumentPicker: ${message}. ${LOGCAT_HINT}`,
+      );
+    } else {
+      console.error(
+        `[imagePicker] DocumentPicker gagal membuka pemilih gambar: ${message}. ${LOGCAT_HINT}`,
+      );
+    }
+    return null;
+  }
+}
+
 export async function pickImageFile(
   options?: PickImageOptions,
 ): Promise<PickedImage | null> {
-  const result = await DocumentPicker.getDocumentAsync({
-    type: "image/*",
-    copyToCacheDirectory: true,
-  });
-  if (result.canceled || !result.assets?.[0]) return null;
-
-  const asset = result.assets[0];
-
-  if (
-    Platform.OS === "web" &&
-    asset.file &&
-    typeof FileReader !== "undefined"
-  ) {
-    const compressed = await compressWebImage(
-      asset.file as Blob,
-      options?.maxDimension ?? 800,
-      options?.quality ?? 0.72,
-    );
-    return { uri: compressed, name: asset.name };
+  if (Platform.OS === "web") {
+    return pickImageWithDocumentPicker(options);
   }
 
-  return { uri: asset.uri, name: asset.name };
+  const ImagePicker = loadImagePickerModule();
+  if (ImagePicker) {
+    try {
+      const normalizedQuality = Math.min(
+        1,
+        Math.max(0.1, options?.quality ?? 0.85),
+      );
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: false,
+        allowsMultipleSelection: false,
+        quality: normalizedQuality,
+        ...(Platform.OS === "android"
+          ? { defaultTab: "photos" as const, legacy: false }
+          : {}),
+      });
+
+      if (result.canceled) {
+        console.info(
+          "[imagePicker] Pemilihan gambar dibatalkan oleh pengguna (Photo Picker).",
+        );
+        return null;
+      }
+
+      const asset = result.assets?.[0];
+      if (!asset) {
+        console.warn(
+          `[imagePicker] Photo Picker tidak mengembalikan asset gambar. ${LOGCAT_HINT}`,
+        );
+        return null;
+      }
+
+      return buildPickedImage(
+        "Photo Picker",
+        asset.uri,
+        asset.fileName,
+        asset.mimeType,
+        asset.fileSize,
+      );
+    } catch (error: unknown) {
+      const message = getErrorMessage(error);
+      if (isMissingNativeModuleError(message)) {
+        console.warn(
+          `[imagePicker] Native module expo-image-picker tidak ditemukan di build ini (${message}). Beralih ke DocumentPicker sebagai fallback. ${LOGCAT_HINT}`,
+        );
+      } else if (isPermissionError(message)) {
+        console.error(
+          `[imagePicker] Error izin saat membuka Photo Picker: ${message}. Beralih ke DocumentPicker sebagai fallback. ${LOGCAT_HINT}`,
+        );
+      } else {
+        console.error(
+          `[imagePicker] Gagal membuka Photo Picker: ${message}. Beralih ke DocumentPicker sebagai fallback. ${LOGCAT_HINT}`,
+        );
+      }
+    }
+  }
+
+  return pickImageWithDocumentPicker(options);
 }
 
 export async function pickDocumentFile(): Promise<PickedDocument | null> {

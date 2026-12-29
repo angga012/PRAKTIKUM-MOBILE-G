@@ -342,7 +342,12 @@ export function SewaProvider({ children }: PropsWithChildren) {
     void syncRentalDueReminders(
       !isAdmin && reminderPrefs.dueDateReminder,
       activeUserRentals,
-    );
+    ).catch((error: unknown) => {
+      console.warn(
+        "[notifications] Gagal menyinkronkan pengingat jatuh tempo:",
+        error,
+      );
+    });
 
     const pendingOrders = isAdmin
       ? pesananList.filter((o) => o.status === "Menunggu Verifikasi")
@@ -355,6 +360,11 @@ export function SewaProvider({ children }: PropsWithChildren) {
       isAdmin,
       pendingCount: pendingOrders.length,
       firstToolName: pendingOrders[0]?.alatNama,
+    }).catch((error: unknown) => {
+      console.warn(
+        "[notifications] Gagal menyinkronkan pengingat persetujuan:",
+        error,
+      );
     });
 
     const todayKey = new Date().toISOString().slice(0, 10);
