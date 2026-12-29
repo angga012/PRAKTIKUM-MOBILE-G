@@ -45,25 +45,50 @@ export default function PesananScreen() {
       (userId && order.userId === userId) || order.penyewaEmail === userEmail,
   );
 
-  const topPadding = isWeb ? 28 : Math.max(insets.top + 12, 24);
+  const topPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
   const bottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
+
+  const handleKembali = () => {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace("/");
+  };
 
   return (
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
       <View style={styles.container}>
+        <View style={[styles.headerBar, { paddingTop: topPadding }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Kembali"
+            onPress={handleKembali}
+            style={({ pressed }) => [
+              styles.circleIconBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="arrow-back" size={20} color="#18181B" />
+          </Pressable>
+
+          <Text style={styles.headerBarTitle}>Riwayat Sewa Saya</Text>
+
+          <View style={styles.headerSpacer} />
+        </View>
+
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.content,
-            { paddingTop: topPadding, paddingBottom: bottomPadding },
+            { paddingTop: 12, paddingBottom: bottomPadding },
           ]}
         >
           <View pointerEvents="none" style={styles.topBackdrop} />
 
           <View style={styles.header}>
             <Text style={styles.eyebrow}>Transaksi & Status QRIS</Text>
-            <Text style={styles.title}>Riwayat Sewa Saya</Text>
           </View>
 
           {myOrders.length === 0 ? (
@@ -178,20 +203,39 @@ const styles = StyleSheet.create({
     backgroundImage:
       "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(24, 24, 27, 0.14) 0%, rgba(24, 24, 27, 0.06) 48%, rgba(247, 245, 244, 0) 88%)",
   },
+  headerBar: {
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#F7F5F4",
+  },
+  circleIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+    boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.06)",
+    elevation: 2,
+  },
+  headerBarTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  headerSpacer: {
+    width: 44,
+  },
   header: {
-    marginBottom: 18,
+    marginBottom: 12,
   },
   eyebrow: {
     fontSize: 12.5,
     fontWeight: "600",
-    color: "#18181B",
-    marginBottom: 3,
-  },
-  title: {
-    fontSize: isWeb ? 26 : 23,
-    fontWeight: "800",
-    color: "#18181B",
-    letterSpacing: -0.4,
+    color: "#71717A",
   },
   emptyCard: {
     backgroundColor: "#FFFFFF",

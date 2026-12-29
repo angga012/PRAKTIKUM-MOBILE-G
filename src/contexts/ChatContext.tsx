@@ -19,6 +19,16 @@ const CHAT_BROADCAST_CHANNEL = "sewa_alat_chat_sync";
 const SECURE_CHUNK_SIZE = 1500;
 const SECURE_CHUNK_MARKER = "chunks:v1:";
 
+export type ChatAttachmentType = "image" | "file" | "location";
+
+export type ChatAttachment = {
+  type: ChatAttachmentType;
+  url?: string;
+  name?: string;
+  latitude?: number;
+  longitude?: number;
+};
+
 export type ChatMessage = {
   id: string;
   targetKey: string;
@@ -30,16 +40,33 @@ export type ChatMessage = {
   senderRole: "user" | "admin";
   senderName: string;
   message: string;
+  attachmentType?: ChatAttachmentType;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  latitude?: number;
+  longitude?: number;
   createdAtIso: string;
   timeLabel: string;
 };
 
 export type ChatThread = {
+  threadKey: string;
+  targetKey: string;
+  alatId: number;
+  alatNama: string;
   threadUserEmail: string;
   threadUserId: string | null;
   threadUserName: string;
   messages: ChatMessage[];
   lastMessage: ChatMessage;
+};
+
+type ProfileDirectoryEntry = {
+  id: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+  role: string;
 };
 
 type ChatRow = {
@@ -53,6 +80,11 @@ type ChatRow = {
   sender_role: "user" | "admin";
   sender_name: string;
   message: string;
+  attachment_type: ChatAttachmentType | null;
+  attachment_url: string | null;
+  attachment_name: string | null;
+  latitude: number | null;
+  longitude: number | null;
   created_at: string;
 };
 
@@ -61,6 +93,7 @@ type SendUserMessageInput = {
   alatId: number;
   alatNama: string;
   message: string;
+  attachment?: ChatAttachment;
 };
 
 type SendAdminReplyInput = {
@@ -71,21 +104,35 @@ type SendAdminReplyInput = {
   threadUserName: string;
   threadUserEmail: string;
   message: string;
+  attachment?: ChatAttachment;
 };
 
 type ChatContextValue = {
   messages: ChatMessage[];
+  adminAvatarUrl: string | null;
+  adminDisplayName: string;
   refreshChat: () => Promise<void>;
+  getAvatarForUser: (
+    userId?: string | null,
+    email?: string | null,
+  ) => string | null;
+  getAllThreads: () => ChatThread[];
   getThreadsForTool: (targetKey: string) => ChatThread[];
   getMessagesForUserThread: (
     targetKey: string,
     userEmail: string,
+    userId?: string | null,
   ) => ChatMessage[];
   sendUserMessage: (input: SendUserMessageInput) => Promise<void>;
   sendAdminReply: (input: SendAdminReplyInput) => Promise<void>;
 };
 
 const ChatContext = createContext<ChatContextValue | null>(null);
+
+const CHAT_SELECT_FIELDS =
+  "id, target_key, alat_id, alat_nama, thread_user_id, thread_user_name, thread_user_email, sender_role, sender_name, message, attachment_type, attachment_url, attachment_name, latitude, longitude, created_at";
+const LEGACY_CHAT_SELECT_FIELDS =
+  "id, target_key, alat_id, alat_nama, thread_user_id, thread_user_name, thread_user_email, sender_role, sender_name, message, created_at";
 
 function formatTimeLabel(iso: string): string {
   const date = new Date(iso);
@@ -110,9 +157,51 @@ function mapRowToChat(row: ChatRow): ChatMessage {
     senderRole: row.sender_role,
     senderName: row.sender_name,
     message: row.message,
+    attachmentType: row.attachment_type ?? undefined,
+    attachmentUrl: row.attachment_url ?? undefined,
+    attachmentName: row.attachment_name ?? undefined,
+    latitude: row.latitude ?? undefined,
+    longitude: row.longitude ?? undefined,
     createdAtIso: row.created_at,
     timeLabel: formatTimeLabel(row.created_at),
   };
+}
+
+export function getChatPreviewText(msg: ChatMessage): string {
+  if (msg.attachmentType === "image") {
+    return msg.message.trim() || "Mengirim gambar";
+  }
+  if (msg.attachmentType === "file") {
+    return msg.attachmentName
+      ? `File: ${msg.attachmentName}`
+      : msg.message.trim() || "Mengirim file";
+  }
+  if (msg.attachmentType === "location") {
+    return "Membagikan lokasi";
+  }
+  return msg.message;
+}
+
+function getThreadIdentityKey(
+  threadUserId: string | null | undefined,
+  threadUserEmail: string,
+): string {
+  if (threadUserId) return `uid:${threadUserId}`;
+  return `email:${threadUserEmail.trim().toLowerCase()}`;
+}
+
+function isMissingColumnError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; message?: unknown };
+  const code = typeof record.code === "string" ? record.code : "";
+  const message = typeof record.message === "string" ? record.message : "";
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    message.includes("attachment_type") ||
+    message.includes("schema cache") ||
+    (message.includes("column") && message.includes("does not exist"))
+  );
 }
 
 function isMissingTableError(error: unknown): boolean {
@@ -209,17 +298,56 @@ function postChatBroadcast() {
 }
 
 export function ChatProvider({ children }: PropsWithChildren) {
-  const { isAdmin, session } = useAuth();
+  const { isAdmin, profile, session } = useAuth();
   const { pushInAppNotification } = useNotifications();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [profileEntries, setProfileEntries] = useState<ProfileDirectoryEntry[]>(
+    [],
+  );
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const hasLoadedRemoteRef = useRef(false);
+  const inFlightIdsRef = useRef<Set<string>>(new Set());
+  const refreshSeqRef = useRef(0);
+
+  const refreshProfileDirectory = useCallback(async () => {
+    if (!session) return;
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, email, name, avatar_url, role");
+
+      if (!error && Array.isArray(data)) {
+        const mapped: ProfileDirectoryEntry[] = data.map((row) => ({
+          id: String(row.id ?? ""),
+          email: String(row.email ?? "").trim().toLowerCase(),
+          name: typeof row.name === "string" ? row.name.trim() : "",
+          avatarUrl:
+            typeof row.avatar_url === "string" &&
+            row.avatar_url.trim().length > 0
+              ? row.avatar_url.trim()
+              : null,
+          role: typeof row.role === "string" ? row.role : "user",
+        }));
+        setProfileEntries(mapped);
+      }
+    } catch {
+      // Abaikan jika gagal memuat direktori profil
+    }
+  }, [session]);
 
   const persistMessages = useCallback(async (next: ChatMessage[]) => {
     messagesRef.current = next;
     setMessages(next);
-    await writeChunkedStorage(CHAT_STORAGE_KEY, JSON.stringify(next));
+    // Hindari menyimpan data URL gambar besar ke SecureStore agar cache tidak melebihi batas chunk
+    const cacheSafe = next.map((m) =>
+      m.attachmentUrl &&
+      m.attachmentUrl.startsWith("data:") &&
+      m.attachmentUrl.length > 20000
+        ? { ...m, attachmentUrl: undefined }
+        : m,
+    );
+    void writeChunkedStorage(CHAT_STORAGE_KEY, JSON.stringify(cacheSafe));
   }, []);
 
   const notifyNewMessages = useCallback(
@@ -241,7 +369,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
           void pushInAppNotification({
             type: "system",
             title: `Chat dari ${msg.senderName}`,
-            body: `${msg.alatNama}: ${msg.message}`,
+            body: `${msg.alatNama}: ${getChatPreviewText(msg)}`,
             route: "/detail",
             params: detailParams,
           });
@@ -254,7 +382,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
           void pushInAppNotification({
             type: "system",
             title: "Pesan Baru dari Admin",
-            body: `${msg.alatNama}: ${msg.message}`,
+            body: `${msg.alatNama}: ${getChatPreviewText(msg)}`,
             route: "/detail",
             params: detailParams,
           });
@@ -266,19 +394,32 @@ export function ChatProvider({ children }: PropsWithChildren) {
 
   const refreshChat = useCallback(async () => {
     if (!session) return;
+    void refreshProfileDirectory();
+    const seq = ++refreshSeqRef.current;
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from("chat_pesan")
-        .select(
-          "id, target_key, alat_id, alat_nama, thread_user_id, thread_user_name, thread_user_email, sender_role, sender_name, message, created_at",
-        )
+        .select(CHAT_SELECT_FIELDS)
         .order("created_at", { ascending: true });
+
+      if (error && isMissingColumnError(error)) {
+        const legacyRes = await supabase
+          .from("chat_pesan")
+          .select(LEGACY_CHAT_SELECT_FIELDS)
+          .order("created_at", { ascending: true });
+        data = legacyRes.data as typeof data;
+        error = legacyRes.error;
+      }
+
+      if (seq !== refreshSeqRef.current) return;
 
       if (!error && Array.isArray(data)) {
         const remote = (data as ChatRow[]).map(mapRowToChat);
-        // Supabase is authoritative: do not reintroduce stale or unsynced
-        // local messages into a thread shared between different devices.
-        const merged = remote;
+        // Pertahankan pesan yang sedang dalam proses pengiriman agar tidak hilang saat refresh berjalan bersamaan
+        const pendingLocal = messagesRef.current.filter((m) =>
+          inFlightIdsRef.current.has(m.id),
+        );
+        const merged = mergeChatById(remote, pendingLocal);
         notifyNewMessages(merged);
         await persistMessages(merged);
         hasLoadedRemoteRef.current = true;
@@ -288,7 +429,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
     } catch {
       // Gunakan cache lokal jika offline
     }
-  }, [notifyNewMessages, persistMessages, session]);
+  }, [notifyNewMessages, persistMessages, refreshProfileDirectory, session]);
 
   useEffect(() => {
     let isMounted = true;
@@ -386,6 +527,13 @@ export function ChatProvider({ children }: PropsWithChildren) {
             );
           },
         )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "profiles" },
+          () => {
+            void refreshProfileDirectory();
+          },
+        )
         .subscribe((status) => {
           isRealtimeSubscribed = status === "SUBSCRIBED";
           if (status === "SUBSCRIBED") {
@@ -478,29 +626,76 @@ export function ChatProvider({ children }: PropsWithChildren) {
     notifyNewMessages,
     persistMessages,
     refreshChat,
+    refreshProfileDirectory,
     session?.access_token,
     session?.user.id,
   ]);
 
-  const getThreadsForTool = useCallback(
-    (targetKey: string): ChatThread[] => {
-      const toolMsgs = messages.filter((m) => m.targetKey === targetKey);
+  const adminEntry = profileEntries.find(
+    (entry) => entry.role === "admin" || entry.email === "admin@sewaalat.com",
+  );
+  const adminAvatarUrl = isAdmin
+    ? profile.avatarUrl || adminEntry?.avatarUrl || null
+    : adminEntry?.avatarUrl || null;
+  const adminDisplayName = isAdmin
+    ? profile.name || adminEntry?.name || "Admin Toko"
+    : adminEntry?.name || "Admin Toko";
+
+  const getAvatarForUser = useCallback(
+    (userId?: string | null, email?: string | null): string | null => {
+      const normalizedEmail = (email ?? "").trim().toLowerCase();
+      const myEmail = (session?.user.email ?? "").trim().toLowerCase();
+      if (
+        (userId && session?.user.id && userId === session.user.id) ||
+        (normalizedEmail && myEmail && normalizedEmail === myEmail)
+      ) {
+        if (profile.avatarUrl) return profile.avatarUrl;
+      }
+
+      if (userId) {
+        const byId = profileEntries.find((entry) => entry.id === userId);
+        if (byId?.avatarUrl) return byId.avatarUrl;
+      }
+      if (normalizedEmail) {
+        const byEmail = profileEntries.find(
+          (entry) => entry.email === normalizedEmail,
+        );
+        if (byEmail?.avatarUrl) return byEmail.avatarUrl;
+      }
+      return null;
+    },
+    [profile.avatarUrl, profileEntries, session?.user.email, session?.user.id],
+  );
+
+  const buildThreadsFromMessages = useCallback(
+    (listToGroup: ChatMessage[]): ChatThread[] => {
       const grouped = new Map<string, ChatMessage[]>();
 
-      for (const msg of toolMsgs) {
-        const key = msg.threadUserEmail.toLowerCase();
+      for (const msg of listToGroup) {
+        const key = `${msg.targetKey}::${getThreadIdentityKey(
+          msg.threadUserId,
+          msg.threadUserEmail,
+        )}`;
         const arr = grouped.get(key) ?? [];
         arr.push(msg);
         grouped.set(key, arr);
       }
 
       const threads: ChatThread[] = [];
-      for (const list of grouped.values()) {
+      for (const [, list] of grouped.entries()) {
         const sorted = [...list].sort((a, b) =>
           a.createdAtIso.localeCompare(b.createdAtIso),
         );
         const lastMessage = sorted[sorted.length - 1];
+        const threadKey = getThreadIdentityKey(
+          lastMessage.threadUserId,
+          lastMessage.threadUserEmail,
+        );
         threads.push({
+          threadKey,
+          targetKey: lastMessage.targetKey,
+          alatId: lastMessage.alatId,
+          alatNama: lastMessage.alatNama,
           threadUserEmail: lastMessage.threadUserEmail,
           threadUserId: lastMessage.threadUserId,
           threadUserName: lastMessage.threadUserName,
@@ -513,18 +708,37 @@ export function ChatProvider({ children }: PropsWithChildren) {
         b.lastMessage.createdAtIso.localeCompare(a.lastMessage.createdAtIso),
       );
     },
-    [messages],
+    [],
+  );
+
+  const getAllThreads = useCallback(
+    (): ChatThread[] => buildThreadsFromMessages(messages),
+    [buildThreadsFromMessages, messages],
+  );
+
+  const getThreadsForTool = useCallback(
+    (targetKey: string): ChatThread[] =>
+      buildThreadsFromMessages(
+        messages.filter((m) => m.targetKey === targetKey),
+      ),
+    [buildThreadsFromMessages, messages],
   );
 
   const getMessagesForUserThread = useCallback(
-    (targetKey: string, userEmail: string): ChatMessage[] => {
+    (
+      targetKey: string,
+      userEmail: string,
+      userId?: string | null,
+    ): ChatMessage[] => {
       const normalizedEmail = userEmail.trim().toLowerCase();
       return messages
-        .filter(
-          (m) =>
-            m.targetKey === targetKey &&
-            m.threadUserEmail.toLowerCase() === normalizedEmail,
-        )
+        .filter((m) => {
+          if (m.targetKey !== targetKey) return false;
+          if (userId && m.threadUserId) {
+            return m.threadUserId === userId;
+          }
+          return m.threadUserEmail.toLowerCase() === normalizedEmail;
+        })
         .sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso));
     },
     [messages],
@@ -532,9 +746,13 @@ export function ChatProvider({ children }: PropsWithChildren) {
 
   const insertMessage = useCallback(
     async (msg: ChatMessage) => {
-      const { data, error } = await supabase
-        .from("chat_pesan")
-        .insert({
+      // Tampilkan pesan secara instan (optimistic UI) agar tidak terasa lambat
+      inFlightIdsRef.current.add(msg.id);
+      const optimisticNext = mergeChatById([msg], messagesRef.current);
+      await persistMessages(optimisticNext);
+
+      try {
+        let { error } = await supabase.from("chat_pesan").insert({
           id: msg.id,
           target_key: msg.targetKey,
           alat_id: msg.alatId,
@@ -545,26 +763,53 @@ export function ChatProvider({ children }: PropsWithChildren) {
           sender_role: msg.senderRole,
           sender_name: msg.senderName,
           message: msg.message,
+          attachment_type: msg.attachmentType ?? null,
+          attachment_url: msg.attachmentUrl ?? null,
+          attachment_name: msg.attachmentName ?? null,
+          latitude: msg.latitude ?? null,
+          longitude: msg.longitude ?? null,
           created_at: msg.createdAtIso,
-        })
-        .select(
-          "id, target_key, alat_id, alat_nama, thread_user_id, thread_user_name, thread_user_email, sender_role, sender_name, message, created_at",
-        )
-        .single();
+        });
 
-      if (error || !data) {
-        if (isMissingTableError(error)) {
-          throw new Error("Tabel chat_pesan belum tersedia. Jalankan schema.sql di Supabase.");
+        if (error && isMissingColumnError(error)) {
+          if (msg.attachmentType) {
+            throw new Error(
+              "Kolom lampiran chat belum tersedia di Supabase. Jalankan ulang schema.sql di Supabase SQL Editor.",
+            );
+          }
+          const legacyRes = await supabase.from("chat_pesan").insert({
+            id: msg.id,
+            target_key: msg.targetKey,
+            alat_id: msg.alatId,
+            alat_nama: msg.alatNama,
+            thread_user_id: msg.threadUserId,
+            thread_user_name: msg.threadUserName,
+            thread_user_email: msg.threadUserEmail,
+            sender_role: msg.senderRole,
+            sender_name: msg.senderName,
+            message: msg.message,
+            created_at: msg.createdAtIso,
+          });
+          error = legacyRes.error;
         }
-        throw new Error(
-          `Pesan tidak berhasil disimpan: ${error?.message ?? "Data tidak kembali dari server."}`,
-        );
-      }
 
-      const saved = mapRowToChat(data as ChatRow);
-      const next = mergeChatById([saved], messagesRef.current);
-      await persistMessages(next);
-      postChatBroadcast();
+        if (error) {
+          if (isMissingTableError(error)) {
+            throw new Error(
+              "Tabel chat_pesan belum tersedia. Jalankan schema.sql di Supabase.",
+            );
+          }
+          throw new Error(`Pesan tidak berhasil disimpan: ${error.message}`);
+        }
+
+        postChatBroadcast();
+      } catch (err) {
+        const rolledBack = messagesRef.current.filter((m) => m.id !== msg.id);
+        await persistMessages(rolledBack);
+        throw err;
+      } finally {
+        inFlightIdsRef.current.delete(msg.id);
+      }
     },
     [persistMessages],
   );
@@ -575,14 +820,16 @@ export function ChatProvider({ children }: PropsWithChildren) {
         throw new Error("Gunakan fungsi balasan Admin.");
       }
       const cleanMsg = input.message.trim();
-      if (!cleanMsg) return;
+      if (!cleanMsg && !input.attachment) return;
+
+      const fallbackText =
+        cleanMsg ||
+        (input.attachment?.type === "location"
+          ? "Lokasi Terkini"
+          : input.attachment?.name || "Lampiran");
 
       const nowIso = new Date().toISOString();
-      const userName =
-        (typeof session?.user.user_metadata?.name === "string" &&
-          session.user.user_metadata.name.trim()) ||
-        session?.user.email?.split("@")[0] ||
-        "Pengguna";
+      const userName = profile.name || session?.user.email?.split("@")[0] || "Pengguna";
       const userEmail = session?.user.email ?? "pengguna@local";
       const userId =
         session?.user.id && session.user.id !== "local-admin-001"
@@ -599,12 +846,17 @@ export function ChatProvider({ children }: PropsWithChildren) {
         threadUserEmail: userEmail,
         senderRole: "user",
         senderName: userName,
-        message: cleanMsg,
+        message: fallbackText,
+        attachmentType: input.attachment?.type,
+        attachmentUrl: input.attachment?.url,
+        attachmentName: input.attachment?.name,
+        latitude: input.attachment?.latitude,
+        longitude: input.attachment?.longitude,
         createdAtIso: nowIso,
         timeLabel: formatTimeLabel(nowIso),
       });
     },
-    [insertMessage, isAdmin, session],
+    [insertMessage, isAdmin, profile.name, session],
   );
 
   const sendAdminReply = useCallback(
@@ -613,7 +865,13 @@ export function ChatProvider({ children }: PropsWithChildren) {
         throw new Error("Hanya Admin yang dapat membalas chat.");
       }
       const cleanMsg = input.message.trim();
-      if (!cleanMsg) return;
+      if (!cleanMsg && !input.attachment) return;
+
+      const fallbackText =
+        cleanMsg ||
+        (input.attachment?.type === "location"
+          ? "Lokasi Terkini"
+          : input.attachment?.name || "Lampiran");
 
       const nowIso = new Date().toISOString();
       await insertMessage({
@@ -625,20 +883,29 @@ export function ChatProvider({ children }: PropsWithChildren) {
         threadUserName: input.threadUserName,
         threadUserEmail: input.threadUserEmail,
         senderRole: "admin",
-        senderName: "Admin",
-        message: cleanMsg,
+        senderName: profile.name || "Admin",
+        message: fallbackText,
+        attachmentType: input.attachment?.type,
+        attachmentUrl: input.attachment?.url,
+        attachmentName: input.attachment?.name,
+        latitude: input.attachment?.latitude,
+        longitude: input.attachment?.longitude,
         createdAtIso: nowIso,
         timeLabel: formatTimeLabel(nowIso),
       });
     },
-    [insertMessage, isAdmin],
+    [insertMessage, isAdmin, profile.name],
   );
 
   return (
     <ChatContext.Provider
       value={{
         messages,
+        adminAvatarUrl,
+        adminDisplayName,
         refreshChat,
+        getAvatarForUser,
+        getAllThreads,
         getThreadsForTool,
         getMessagesForUserThread,
         sendUserMessage,

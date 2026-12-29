@@ -1,4 +1,4 @@
-import { Link, router } from "expo-router";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -11,6 +11,8 @@ import {
   TextInput,
   View,
 } from "react-native";
+
+import { Link, router } from "expo-router";
 
 import { useAuth } from "@/contexts/AuthContexts";
 
@@ -27,6 +29,8 @@ export default function AuthForm({ mode }: AuthFormProps) {
   const [kampus, setKampus] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -181,43 +185,83 @@ export default function AuthForm({ mode }: AuthFormProps) {
           )}
 
           <Text style={styles.label}>Kata sandi</Text>
-          <TextInput
-            autoCapitalize="none"
-            autoComplete={isSignUp ? "new-password" : "current-password"}
-            accessibilityLabel="Kata sandi"
-            onChangeText={(value) => {
-              setPassword(value);
-              clearFeedback();
-            }}
-            onSubmitEditing={() => {
-              if (!isSignUp) void handleSubmit();
-            }}
-            placeholder="Minimal 6 karakter"
-            placeholderTextColor="#94A3B8"
-            returnKeyType={isSignUp ? "next" : "go"}
-            secureTextEntry
-            style={styles.input}
-            value={password}
-          />
+          <View style={styles.passwordRow}>
+            <TextInput
+              autoCapitalize="none"
+              autoComplete={isSignUp ? "new-password" : "current-password"}
+              autoCorrect={false}
+              spellCheck={false}
+              accessibilityLabel="Kata sandi"
+              onChangeText={(value) => {
+                setPassword(value);
+                clearFeedback();
+              }}
+              onSubmitEditing={() => {
+                if (!isSignUp) void handleSubmit();
+              }}
+              placeholder="Minimal 6 karakter"
+              placeholderTextColor="#94A3B8"
+              returnKeyType={isSignUp ? "next" : "go"}
+              secureTextEntry={!showPassword}
+              style={styles.passwordInput}
+              value={password}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"
+              }
+              hitSlop={8}
+              onPress={() => setShowPassword((prev) => !prev)}
+              style={styles.eyeButton}
+            >
+              <Ionicons
+                name={showPassword ? "eye-off-outline" : "eye-outline"}
+                size={20}
+                color="#64748B"
+              />
+            </Pressable>
+          </View>
 
           {isSignUp && (
             <>
               <Text style={styles.label}>Konfirmasi kata sandi</Text>
-              <TextInput
-                autoCapitalize="none"
-                accessibilityLabel="Konfirmasi kata sandi"
-                onChangeText={(value) => {
-                  setConfirmation(value);
-                  clearFeedback();
-                }}
-                onSubmitEditing={() => void handleSubmit()}
-                placeholder="Ulangi kata sandi"
-                placeholderTextColor="#94A3B8"
-                returnKeyType="go"
-                secureTextEntry
-                style={styles.input}
-                value={confirmation}
-              />
+              <View style={styles.passwordRow}>
+                <TextInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  spellCheck={false}
+                  accessibilityLabel="Konfirmasi kata sandi"
+                  onChangeText={(value) => {
+                    setConfirmation(value);
+                    clearFeedback();
+                  }}
+                  onSubmitEditing={() => void handleSubmit()}
+                  placeholder="Ulangi kata sandi"
+                  placeholderTextColor="#94A3B8"
+                  returnKeyType="go"
+                  secureTextEntry={!showConfirmation}
+                  style={styles.passwordInput}
+                  value={confirmation}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    showConfirmation
+                      ? "Sembunyikan konfirmasi kata sandi"
+                      : "Tampilkan konfirmasi kata sandi"
+                  }
+                  hitSlop={8}
+                  onPress={() => setShowConfirmation((prev) => !prev)}
+                  style={styles.eyeButton}
+                >
+                  <Ionicons
+                    name={showConfirmation ? "eye-off-outline" : "eye-outline"}
+                    size={20}
+                    color="#64748B"
+                  />
+                </Pressable>
+              </View>
             </>
           )}
 
@@ -317,6 +361,29 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     color: "#172033",
     fontSize: 15,
+  },
+  passwordRow: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingLeft: 13,
+    paddingRight: 8,
+  },
+  passwordInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 46,
+    color: "#172033",
+    fontSize: 15,
+  },
+  eyeButton: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
   },
   error: {
     marginTop: 14,

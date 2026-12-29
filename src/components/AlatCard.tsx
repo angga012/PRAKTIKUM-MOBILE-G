@@ -91,13 +91,6 @@ export default function AlatCard({
         <View
           style={[styles.button, isOutOfStock && styles.buttonOutOfStock]}
         >
-          {(isOutOfStock || actionLabel !== "Detail") && (
-            <Ionicons
-              name="basket-outline"
-              size={15}
-              color={isOutOfStock ? "#9CA3AF" : "#18181B"}
-            />
-          )}
           <Text
             style={[
               styles.buttonText,

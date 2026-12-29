@@ -28,7 +28,7 @@ export default function DisukaiScreen() {
   const mobileCardWidth = Math.max(140, (width - 32 - 12) / 2);
   const itemWidth = !isWeb ? mobileCardWidth : "48.5%";
 
-  const { isAdmin, session } = useAuth();
+  const { isAdmin, profile } = useAuth();
   const { alatList } = useAlat();
   const {
     likedAlatIds,
@@ -39,18 +39,23 @@ export default function DisukaiScreen() {
     clearFavorites,
   } = useFavorites();
 
-  const userName =
-    (typeof session?.user.user_metadata?.name === "string" &&
-      session.user.user_metadata.name.trim()) ||
-    (isAdmin ? "Admin" : session?.user.email?.split("@")[0] || "Pengguna");
+  const userName = profile.name || (isAdmin ? "Admin" : "Pengguna");
 
   const likedAlatList = useMemo(
     () => alatList.filter((item) => likedAlatIds.includes(item.id)),
     [alatList, likedAlatIds],
   );
 
-  const topPadding = isWeb ? 28 : Math.max(insets.top + 12, 24);
+  const topPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
   const bottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
+
+  const handleKembali = () => {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace("/");
+  };
 
   const handleDetail = (id: number) => {
     router.replace({
@@ -80,35 +85,46 @@ export default function DisukaiScreen() {
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
       <View style={styles.container}>
+        <View style={[styles.headerBar, { paddingTop: topPadding }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Kembali"
+            onPress={handleKembali}
+            style={({ pressed }) => [
+              styles.circleIconBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="arrow-back" size={20} color="#18181B" />
+          </Pressable>
+
+          <Text style={styles.headerBarTitle}>Alat yang Disukai</Text>
+
+          {totalLikedCount > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Kosongkan barang disukai"
+              onPress={() => void clearFavorites()}
+              style={({ pressed }) => [
+                styles.circleIconBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="trash-outline" size={19} color="#18181B" />
+            </Pressable>
+          ) : (
+            <View style={styles.headerSpacer} />
+          )}
+        </View>
+
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.content,
-            { paddingTop: topPadding, paddingBottom: bottomPadding },
+            { paddingTop: 12, paddingBottom: bottomPadding },
           ]}
         >
           <View pointerEvents="none" style={styles.topBackdrop} />
-
-          <View style={styles.header}>
-            <View style={styles.headerTextWrap}>
-              <Text style={styles.eyebrow}>Favorit {userName}</Text>
-              <Text style={styles.title}>Alat yang Disukai</Text>
-            </View>
-
-            {totalLikedCount > 0 && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void clearFavorites()}
-                style={({ pressed }) => [
-                  styles.clearButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ionicons name="trash-outline" size={15} color="#18181B" />
-                <Text style={styles.clearButtonText}>Kosongkan</Text>
-              </Pressable>
-            )}
-          </View>
 
           <View style={styles.summaryPill}>
             <View style={styles.summaryIconBox}>
@@ -209,6 +225,32 @@ const styles = StyleSheet.create({
     height: 260,
     backgroundImage:
       "radial-gradient(ellipse 95% 85% at 82% 10%, rgba(24, 24, 27, 0.14) 0%, rgba(24, 24, 27, 0.06) 45%, rgba(247, 245, 244, 0) 88%)",
+  },
+  headerBar: {
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#F7F5F4",
+  },
+  circleIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+    boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.06)",
+    elevation: 2,
+  },
+  headerBarTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  headerSpacer: {
+    width: 44,
   },
   header: {
     flexDirection: "row",

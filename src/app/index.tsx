@@ -64,7 +64,7 @@ function getInitials(name: string): string {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
-  const { isAdmin, session } = useAuth();
+  const { isAdmin, profile } = useAuth();
   const { alatList, refreshAlat } = useAlat();
   const { isAlatLiked, toggleAlatLike, isApiToolLiked, toggleApiToolLike } =
     useFavorites();
@@ -78,16 +78,8 @@ export default function HomeScreen() {
     }, [refreshAlat, refreshReviews]),
   );
 
-  const rawUserName =
-    (typeof session?.user.user_metadata?.name === "string" &&
-      session.user.user_metadata.name.trim()) ||
-    (isAdmin ? "Admin" : "Pengguna");
-  const userName = isAdmin ? "Admin" : rawUserName;
-  const avatarUrl =
-    typeof session?.user.user_metadata?.avatar_url === "string" &&
-    session.user.user_metadata.avatar_url.trim().length > 0
-      ? session.user.user_metadata.avatar_url.trim()
-      : null;
+  const userName = profile.name || (isAdmin ? "Admin" : "Pengguna");
+  const avatarUrl = profile.avatarUrl;
 
   const { width } = useWindowDimensions();
   const isWeb = Platform.OS === "web";

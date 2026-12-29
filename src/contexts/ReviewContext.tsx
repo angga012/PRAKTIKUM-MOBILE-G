@@ -113,6 +113,11 @@ type ReviewContextValue = {
   isLoadingReviews: boolean;
   refreshReviews: () => Promise<void>;
   getReviewsForTool: (targetKey: string, alatId: number, alatNama: string) => ReviewItem[];
+  hasUserReviewedTool: (
+    targetKey: string,
+    userEmail: string,
+    userId?: string | null,
+  ) => boolean;
   getQuestionsForTool: (targetKey: string, alatId: number, alatNama: string) => QuestionItem[];
   getAverageRating: (targetKey: string) => { average: number; count: number };
   addReview: (input: AddReviewInput) => Promise<void>;
@@ -762,6 +767,19 @@ export function ReviewProvider({ children }: PropsWithChildren) {
     [questions],
   );
 
+  const hasUserReviewedTool = useCallback(
+    (targetKey: string, userEmail: string, userId?: string | null): boolean => {
+      const normalizedEmail = userEmail.trim().toLowerCase();
+      return reviews.some((r) => {
+        if (r.targetKey !== targetKey) return false;
+        if (r.id.startsWith("rev-1-") || r.id.startsWith("rev-2-")) return false;
+        if (userId && r.userId) return r.userId === userId;
+        return r.authorEmail.trim().toLowerCase() === normalizedEmail;
+      });
+    },
+    [reviews],
+  );
+
   const getAverageRating = useCallback(
     (targetKey: string): { average: number; count: number } => {
       const list = getReviewsForTool(targetKey, 0, "");
@@ -798,6 +816,19 @@ export function ReviewProvider({ children }: PropsWithChildren) {
           ? session.user.id
           : null;
 
+      const alreadyReviewed = reviewsRef.current.some((r) => {
+        if (r.targetKey !== input.targetKey) return false;
+        if (r.id.startsWith("rev-1-") || r.id.startsWith("rev-2-")) return false;
+        if (userId && r.userId) return r.userId === userId;
+        return r.authorEmail.trim().toLowerCase() === authorEmail.trim().toLowerCase();
+      });
+
+      if (alreadyReviewed) {
+        throw new Error(
+          "Anda sudah memberikan ulasan untuk barang ini (maksimal 1 ulasan per barang).",
+        );
+      }
+
       const reviewId = `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const { data, error } = await supabase
         .from("ulasan")
@@ -821,6 +852,16 @@ export function ReviewProvider({ children }: PropsWithChildren) {
       if (error || !data) {
         if (isMissingTableError(error)) {
           throw new Error("Tabel ulasan belum tersedia. Jalankan schema.sql di Supabase.");
+        }
+        if (error?.code === "23505") {
+          throw new Error(
+            "Anda sudah memberikan ulasan untuk barang ini (maksimal 1 ulasan per barang).",
+          );
+        }
+        if (error?.code === "42501") {
+          throw new Error(
+            "Anda hanya dapat memberikan ulasan pada barang yang sudah Anda sewa (status Disewa/Selesai).",
+          );
         }
         throw new Error(
           `Ulasan tidak berhasil disimpan: ${error?.message ?? "Data tidak kembali dari server."}`,
@@ -1009,6 +1050,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         isLoadingReviews,
         refreshReviews,
         getReviewsForTool,
+        hasUserReviewedTool,
         getQuestionsForTool,
         getAverageRating,
         addReview,

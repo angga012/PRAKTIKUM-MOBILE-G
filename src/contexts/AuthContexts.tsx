@@ -1,6 +1,8 @@
 import type { Session } from "@supabase/supabase-js";
+import * as SecureStore from "expo-secure-store";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -12,16 +14,28 @@ import { supabase } from "@/lib/supabase";
 
 export type UserRole = "admin" | "user";
 export type SignUpProfile = { name: string; status: string; campus?: string };
+export type UserProfile = {
+  name: string;
+  status: string;
+  campus: string;
+  kabupaten: string;
+  kecamatan: string;
+  kelurahan: string;
+  alamatDetail: string;
+  avatarUrl: string | null;
+};
 type AuthAction = "signIn" | "signUp" | "signOut" | null;
 
 type AuthContextValue = {
   session: Session | null;
   role: UserRole;
   isAdmin: boolean;
+  profile: UserProfile;
   isLoading: boolean;
   action: AuthAction;
   error: string | null;
   clearError: () => void;
+  updateProfile: (updates: Partial<UserProfile>) => Promise<void>;
   signIn: (email: string, password: string) => Promise<string | null>;
   signUp: (email: string, password: string, profile: SignUpProfile) => Promise<string | null>;
   signOut: () => Promise<string | null>;
@@ -30,6 +44,109 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 const ADMIN_EMAIL = "admin@sewaalat.com";
 const ADMIN_DEFAULT_PASS = "admin123";
+const AVATAR_CACHE_PREFIX = "user_avatar_v1_";
+
+async function readAvatarCache(userId: string): Promise<string | null> {
+  const key = `${AVATAR_CACHE_PREFIX}${userId}`;
+  try {
+    if (Platform.OS === "web") {
+      return typeof localStorage !== "undefined"
+        ? localStorage.getItem(key)
+        : null;
+    }
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
+
+async function writeAvatarCache(
+  userId: string,
+  avatarUrl: string | null,
+): Promise<void> {
+  const key = `${AVATAR_CACHE_PREFIX}${userId}`;
+  try {
+    if (Platform.OS === "web") {
+      if (typeof localStorage === "undefined") return;
+      if (avatarUrl) localStorage.setItem(key, avatarUrl);
+      else localStorage.removeItem(key);
+      return;
+    }
+    if (avatarUrl) {
+      if (avatarUrl.length <= 1800) {
+        await SecureStore.setItemAsync(key, avatarUrl);
+      }
+    } else {
+      await SecureStore.deleteItemAsync(key);
+    }
+  } catch {
+    // Abaikan kegagalan cache lokal
+  }
+}
+
+function buildProfileFromSession(
+  session: Session | null,
+  role: UserRole,
+): UserProfile {
+  const metadata = session?.user.user_metadata ?? {};
+  const fallbackName =
+    role === "admin"
+      ? "Administrator"
+      : session?.user.email?.split("@")[0] || "Pengguna";
+  const name =
+    typeof metadata.name === "string" && metadata.name.trim().length > 0
+      ? metadata.name.trim()
+      : fallbackName;
+  const status =
+    typeof metadata.status === "string" && metadata.status.trim().length > 0
+      ? metadata.status.trim()
+      : role === "admin"
+        ? "Admin"
+        : "-";
+  const campus =
+    typeof metadata.campus === "string" && metadata.campus.trim().length > 0
+      ? metadata.campus.trim()
+      : "-";
+  const kabupaten =
+    typeof metadata.kabupaten === "string" ? metadata.kabupaten.trim() : "";
+  const kecamatan =
+    typeof metadata.kecamatan === "string" ? metadata.kecamatan.trim() : "";
+  const kelurahan =
+    typeof metadata.kelurahan === "string" ? metadata.kelurahan.trim() : "";
+  const alamatDetail =
+    typeof metadata.alamat_detail === "string"
+      ? metadata.alamat_detail.trim()
+      : "";
+  const avatarUrl =
+    typeof metadata.avatar_url === "string" &&
+    metadata.avatar_url.trim().length > 0
+      ? metadata.avatar_url.trim()
+      : null;
+
+  return {
+    name,
+    status,
+    campus,
+    kabupaten,
+    kecamatan,
+    kelurahan,
+    alamatDetail,
+    avatarUrl,
+  };
+}
+
+function isMissingProfileColError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; message?: unknown };
+  const code = typeof record.code === "string" ? record.code : "";
+  const message = typeof record.message === "string" ? record.message : "";
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    message.includes("schema cache") ||
+    (message.includes("column") && message.includes("does not exist"))
+  );
+}
 
 function resolveUserRole(session: Session | null): UserRole {
   if (!session) return "user";
@@ -44,6 +161,16 @@ function resolveUserRole(session: Session | null): UserRole {
 
 export function AuthProvider({ children }: PropsWithChildren) {
   const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<UserProfile>({
+    name: "Pengguna",
+    status: "-",
+    campus: "-",
+    kabupaten: "",
+    kecamatan: "",
+    kelurahan: "",
+    alamatDetail: "",
+    avatarUrl: null,
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [action, setAction] = useState<AuthAction>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +178,95 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     void supabase.realtime.setAuth(session?.access_token ?? null);
   }, [session?.access_token]);
+
+  useEffect(() => {
+    const nextRole = resolveUserRole(session);
+    const base = buildProfileFromSession(session, nextRole);
+    setProfile(base);
+
+    if (!session?.user.id) return;
+    let active = true;
+    const userId = session.user.id;
+
+    void readAvatarCache(userId).then((cachedAvatar) => {
+      if (!active || !cachedAvatar) return;
+      setProfile((prev) =>
+        prev.avatarUrl ? prev : { ...prev, avatarUrl: cachedAvatar },
+      );
+    });
+
+    void (async () => {
+      let { data, error: profileErr } = await supabase
+        .from("profiles")
+        .select(
+          "name, status, campus, kabupaten, kecamatan, kelurahan, alamat_detail, avatar_url",
+        )
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (profileErr && isMissingProfileColError(profileErr)) {
+        const legacyRes = await supabase
+          .from("profiles")
+          .select("name, status, campus, avatar_url")
+          .eq("id", userId)
+          .maybeSingle();
+        data = legacyRes.data as typeof data;
+        profileErr = legacyRes.error;
+      }
+
+      if (!active || profileErr || !data) return;
+      const row = data as {
+        name?: string | null;
+        status?: string | null;
+        campus?: string | null;
+        kabupaten?: string | null;
+        kecamatan?: string | null;
+        kelurahan?: string | null;
+        alamat_detail?: string | null;
+        avatar_url?: string | null;
+      };
+      setProfile((prev) => ({
+        name:
+          typeof row.name === "string" && row.name.trim().length > 0
+            ? row.name.trim()
+            : prev.name,
+        status:
+          typeof row.status === "string" && row.status.trim().length > 0
+            ? row.status.trim()
+            : prev.status,
+        campus:
+          typeof row.campus === "string" && row.campus.trim().length > 0
+            ? row.campus.trim()
+            : prev.campus,
+        kabupaten:
+          typeof row.kabupaten === "string" && row.kabupaten.trim().length > 0
+            ? row.kabupaten.trim()
+            : prev.kabupaten,
+        kecamatan:
+          typeof row.kecamatan === "string" && row.kecamatan.trim().length > 0
+            ? row.kecamatan.trim()
+            : prev.kecamatan,
+        kelurahan:
+          typeof row.kelurahan === "string" && row.kelurahan.trim().length > 0
+            ? row.kelurahan.trim()
+            : prev.kelurahan,
+        alamatDetail:
+          typeof row.alamat_detail === "string" &&
+          row.alamat_detail.trim().length > 0
+            ? row.alamat_detail.trim()
+            : prev.alamatDetail,
+        avatarUrl:
+          typeof row.avatar_url === "string" &&
+          row.avatar_url.trim().length > 0
+            ? row.avatar_url.trim()
+            : prev.avatarUrl,
+      }));
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [session]);
 
   useEffect(() => {
     let isMounted = true;
@@ -116,16 +332,150 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const role = resolveUserRole(session);
 
+  const updateProfile = useCallback(
+    async (updates: Partial<UserProfile>) => {
+      if (!session?.user.id) {
+        throw new Error("Sesi pengguna tidak ditemukan.");
+      }
+
+      const nextName =
+        updates.name !== undefined
+          ? updates.name.trim() || profile.name
+          : profile.name;
+      const nextStatus =
+        updates.status !== undefined
+          ? updates.status.trim() || "-"
+          : profile.status;
+      const nextCampus =
+        updates.campus !== undefined
+          ? updates.campus.trim() || "-"
+          : profile.campus;
+      const nextKabupaten =
+        updates.kabupaten !== undefined
+          ? updates.kabupaten.trim()
+          : profile.kabupaten;
+      const nextKecamatan =
+        updates.kecamatan !== undefined
+          ? updates.kecamatan.trim()
+          : profile.kecamatan;
+      const nextKelurahan =
+        updates.kelurahan !== undefined
+          ? updates.kelurahan.trim()
+          : profile.kelurahan;
+      const nextAlamatDetail =
+        updates.alamatDetail !== undefined
+          ? updates.alamatDetail.trim()
+          : profile.alamatDetail;
+      const nextAvatarUrl =
+        updates.avatarUrl !== undefined ? updates.avatarUrl : profile.avatarUrl;
+
+      const nextProfile: UserProfile = {
+        name: nextName,
+        status: nextStatus,
+        campus: nextCampus,
+        kabupaten: nextKabupaten,
+        kecamatan: nextKecamatan,
+        kelurahan: nextKelurahan,
+        alamatDetail: nextAlamatDetail,
+        avatarUrl: nextAvatarUrl,
+      };
+
+      // Update UI & local cache immediately
+      setProfile(nextProfile);
+      await writeAvatarCache(session.user.id, nextAvatarUrl);
+
+      // Keep JWT user_metadata compact: only store avatar_url in JWT if it's null or short URL
+      const canStoreAvatarInJwt =
+        nextAvatarUrl === null ||
+        nextAvatarUrl.startsWith("http") ||
+        nextAvatarUrl.length <= 4096;
+
+      const existingMeta = session.user.user_metadata ?? {};
+      const nextMeta: Record<string, unknown> = {
+        ...existingMeta,
+        name: nextName,
+        status: nextStatus,
+        campus: nextCampus,
+        kabupaten: nextKabupaten,
+        kecamatan: nextKecamatan,
+        kelurahan: nextKelurahan,
+        alamat_detail: nextAlamatDetail,
+      };
+      if (canStoreAvatarInJwt) {
+        nextMeta.avatar_url = nextAvatarUrl;
+      } else {
+        delete nextMeta.avatar_url;
+      }
+
+      const { data: authData, error: authUpdateErr } =
+        await supabase.auth.updateUser({
+          data: nextMeta,
+        });
+      if (authUpdateErr) {
+        throw new Error(authUpdateErr.message);
+      }
+      if (authData.user) {
+        setSession((prev) =>
+          prev ? { ...prev, user: authData.user } : prev,
+        );
+      }
+
+      let { error: dbErr } = await supabase
+        .from("profiles")
+        .upsert(
+          {
+            id: session.user.id,
+            email: session.user.email ?? "",
+            name: nextName,
+            status: nextStatus,
+            campus: nextCampus,
+            kabupaten: nextKabupaten,
+            kecamatan: nextKecamatan,
+            kelurahan: nextKelurahan,
+            alamat_detail: nextAlamatDetail,
+            avatar_url: nextAvatarUrl,
+            role: resolveUserRole(session),
+          },
+          { onConflict: "id" },
+        );
+
+      if (dbErr && isMissingProfileColError(dbErr)) {
+        const legacyRes = await supabase
+          .from("profiles")
+          .upsert(
+            {
+              id: session.user.id,
+              email: session.user.email ?? "",
+              name: nextName,
+              status: nextStatus,
+              campus: nextCampus,
+              avatar_url: nextAvatarUrl,
+              role: resolveUserRole(session),
+            },
+            { onConflict: "id" },
+          );
+        dbErr = legacyRes.error;
+      }
+
+      if (dbErr) {
+        throw new Error(dbErr.message);
+      }
+    },
+    [profile, session],
+  );
+
   return (
     <AuthContext.Provider
       value={{
         session,
         role,
         isAdmin: role === "admin",
+        profile,
         isLoading,
         action,
         error,
         clearError: () => setError(null),
+        updateProfile,
         signIn: (email, password) =>
           runAuth("signIn", async () => {
             const normalized = email.trim().toLowerCase();

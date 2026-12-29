@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Modal,
   Alert,
+  Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,13 +14,19 @@ import {
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
+import * as Location from "expo-location";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
-import { useChat } from "../contexts/ChatContext";
+import {
+  getChatPreviewText,
+  useChat,
+  type ChatAttachment,
+  type ChatMessage,
+} from "../contexts/ChatContext";
 import { useFavorites } from "../contexts/FavoritesContext";
 import { useNotifications } from "../contexts/NotificationContext";
 import {
@@ -28,7 +35,7 @@ import {
   type ReviewItem,
 } from "../contexts/ReviewContext";
 import { useSewa } from "../contexts/SewaContext";
-import { pickImageFile } from "../lib/imagePicker";
+import { pickDocumentFile, pickImageFile } from "../lib/imagePicker";
 import type { Alat } from "../Types/alat";
 import type { ApiTool } from "../Types/api";
 
@@ -64,6 +71,7 @@ export default function DetailScreen() {
     id?: string;
     source?: string;
     tab?: string;
+    threadKey?: string;
     nama?: string;
     kategori?: string;
     hargaSewa?: string;
@@ -72,7 +80,7 @@ export default function DetailScreen() {
     gambar?: string;
   }>();
   const { alatList, refreshAlat } = useAlat();
-  const { isAdmin, session } = useAuth();
+  const { isAdmin, profile, session } = useAuth();
   const {
     isAlatLiked,
     toggleAlatLike,
@@ -83,18 +91,22 @@ export default function DetailScreen() {
   const { pushInAppNotification } = useNotifications();
   const {
     getReviewsForTool,
+    hasUserReviewedTool,
     refreshReviews,
     addReview,
     replyToReview,
   } = useReviews();
   const {
+    adminAvatarUrl,
+    adminDisplayName,
     refreshChat,
+    getAvatarForUser,
     getThreadsForTool,
     getMessagesForUserThread,
     sendUserMessage,
     sendAdminReply,
   } = useChat();
-  const { createPesanan, qrisImage, refreshSewa } = useSewa();
+  const { createPesanan, pesananList, qrisImage, refreshSewa } = useSewa();
 
   useFocusEffect(
     useCallback(() => {
@@ -114,12 +126,12 @@ export default function DetailScreen() {
     if (!isApiItem) return undefined;
     const numericId = Number(params.id);
     const fromLiked = likedApiTools.find((item) => item.id === numericId);
-    if (params.nama && params.gambar) {
+    if (params.nama) {
       return {
         id: numericId,
         title: params.nama,
         description: params.deskripsi ?? "",
-        thumbnail: params.gambar,
+        thumbnail: params.gambar ?? "",
       };
     }
     return fromLiked;
@@ -182,15 +194,17 @@ export default function DetailScreen() {
   const [replyText, setReplyText] = useState("");
   const [isSavingReply, setIsSavingReply] = useState(false);
 
-  const [selectedThreadEmail, setSelectedThreadEmail] = useState<string | null>(
+  const [selectedThreadKey, setSelectedThreadKey] = useState<string | null>(
     null,
   );
   const [chatInput, setChatInput] = useState("");
   const [isSendingChat, setIsSendingChat] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
 
   const [modalVisible, setModalVisible] = useState(false);
   const [jumlahText, setJumlahText] = useState("1");
-  const [hariCount, setHariCount] = useState(1);
+  const [hariText, setHariText] = useState("1");
   const [buktiBayar, setBuktiBayar] = useState("");
   const [buktiName, setBuktiName] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -199,11 +213,53 @@ export default function DetailScreen() {
 
   const targetKey = alat ? getToolTargetKey(alat.id, isApiItem) : "";
   const currentUserEmail = session?.user.email ?? "pengguna@local";
+  const currentUserId = session?.user.id ?? null;
 
   const reviews = useMemo(
     () => (alat ? getReviewsForTool(targetKey, alat.id, alat.nama) : []),
     [alat, getReviewsForTool, targetKey],
   );
+
+  const userHasReviewed = useMemo(
+    () =>
+      !isAdmin && alat
+        ? hasUserReviewedTool(targetKey, currentUserEmail, currentUserId)
+        : false,
+    [alat, currentUserEmail, currentUserId, hasUserReviewedTool, isAdmin, targetKey],
+  );
+
+  const matchingOrdersForTool = useMemo(() => {
+    if (!alat) return [];
+    return pesananList.filter((order) =>
+      isApiItem
+        ? order.alatId === null &&
+          order.alatNama.toLowerCase() === alat.nama.toLowerCase()
+        : order.alatId === alat.id,
+    );
+  }, [alat, isApiItem, pesananList]);
+
+  const userOrdersForTool = useMemo(() => {
+    if (isAdmin) return [];
+    const normalizedEmail = currentUserEmail.trim().toLowerCase();
+    return matchingOrdersForTool.filter(
+      (order) =>
+        (currentUserId && order.userId === currentUserId) ||
+        order.penyewaEmail.trim().toLowerCase() === normalizedEmail,
+    );
+  }, [currentUserEmail, currentUserId, isAdmin, matchingOrdersForTool]);
+
+  const userHasRented = useMemo(
+    () =>
+      userOrdersForTool.some(
+        (order) => order.status === "Disewa" || order.status === "Selesai",
+      ),
+    [userOrdersForTool],
+  );
+
+  useEffect(() => {
+    setSelectedThreadKey(params.threadKey ? String(params.threadKey) : null);
+    setAttachMenuOpen(false);
+  }, [params.threadKey, targetKey]);
 
   const chatThreads = useMemo(
     () => (alat ? getThreadsForTool(targetKey) : []),
@@ -211,24 +267,43 @@ export default function DetailScreen() {
   );
 
   const activeAdminThread = useMemo(() => {
-    if (chatThreads.length === 0) return null;
-    if (selectedThreadEmail) {
-      const matched = chatThreads.find(
-        (t) =>
-          t.threadUserEmail.toLowerCase() ===
-          selectedThreadEmail.toLowerCase(),
+    if (!selectedThreadKey || chatThreads.length === 0) return null;
+    return (
+      chatThreads.find((t) => t.threadKey === selectedThreadKey) ?? null
+    );
+  }, [chatThreads, selectedThreadKey]);
+
+  const activeThreadOrder = useMemo(() => {
+    if (isAdmin) {
+      if (!activeAdminThread) return null;
+      const targetEmail = activeAdminThread.threadUserEmail
+        .trim()
+        .toLowerCase();
+      return (
+        matchingOrdersForTool.find(
+          (order) =>
+            (activeAdminThread.threadUserId &&
+              order.userId === activeAdminThread.threadUserId) ||
+            order.penyewaEmail.trim().toLowerCase() === targetEmail,
+        ) ?? null
       );
-      if (matched) return matched;
     }
-    return chatThreads[0];
-  }, [chatThreads, selectedThreadEmail]);
+    return userOrdersForTool[0] ?? null;
+  }, [activeAdminThread, isAdmin, matchingOrdersForTool, userOrdersForTool]);
 
   const userChatMessages = useMemo(
     () =>
       alat && !isAdmin
-        ? getMessagesForUserThread(targetKey, currentUserEmail)
+        ? getMessagesForUserThread(targetKey, currentUserEmail, currentUserId)
         : [],
-    [alat, currentUserEmail, getMessagesForUserThread, isAdmin, targetKey],
+    [
+      alat,
+      currentUserEmail,
+      currentUserId,
+      getMessagesForUserThread,
+      isAdmin,
+      targetKey,
+    ],
   );
 
   const displayedChatMessages = isAdmin
@@ -298,29 +373,27 @@ export default function DetailScreen() {
 
   const liked = isApiItem ? isApiToolLiked(alat.id) : isAlatLiked(alat.id);
   const jumlahNum = Math.max(0, Number(jumlahText) || 0);
-  const hariNum = Math.max(1, hariCount);
+  const hariNum = Math.max(1, Number(hariText) || 1);
   const totalHarga = alat.hargaSewa * jumlahNum * hariNum;
   const activeView = GALLERY_VIEWS[activeSlide] ?? GALLERY_VIEWS[0];
   const topReview = reviews[0];
 
   const penyewaNama =
-    (typeof session?.user.user_metadata?.name === "string" &&
-      session.user.user_metadata.name.trim()) ||
-    session?.user.email?.split("@")[0] ||
-    "Pengguna";
+    profile.name || session?.user.email?.split("@")[0] || "Pengguna";
   const penyewaEmail = session?.user.email ?? "-";
 
   const topPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
   const bottomBarOffset = isWeb ? 20 : Math.max(insets.bottom + 12, 16);
-  const scrollBottomPadding = isAdmin
-    ? isWeb
+  const showFloatingRentBar = !isAdmin && activeTab === "detail";
+  const scrollBottomPadding = showFloatingRentBar
+    ? bottomBarOffset + 94
+    : isWeb
       ? 36
-      : Math.max(insets.bottom + 24, 30)
-    : bottomBarOffset + 94;
+      : Math.max(insets.bottom + 24, 30);
 
   function openRentModal() {
     setJumlahText("1");
-    setHariCount(1);
+    setHariText("1");
     setBuktiBayar("");
     setBuktiName("");
     setFormError(null);
@@ -344,7 +417,7 @@ export default function DetailScreen() {
     setFormError(null);
 
     const qty = Number(jumlahText);
-    const days = hariCount;
+    const days = Number(hariText);
 
     if (!Number.isInteger(qty) || qty < 1) {
       setFormError("Jumlah sewa minimal 1 unit.");
@@ -444,11 +517,19 @@ export default function DetailScreen() {
     }
   }
 
-  async function handleSendChat() {
-    if (!alat || isSendingChat) return;
-    const trimmed = chatInput.trim();
-    if (!trimmed) return;
-    setIsSendingChat(true);
+  async function dispatchChatPayload(text: string, attachment?: ChatAttachment) {
+    if (!alat) return;
+    const trimmed = text.trim();
+    if (!trimmed && !attachment) return;
+    if (attachment && isSendingChat) return;
+
+    if (!attachment) {
+      setChatInput("");
+    }
+    setAttachMenuOpen(false);
+    if (attachment) {
+      setIsSendingChat(true);
+    }
     try {
       if (isAdmin) {
         if (!activeAdminThread) return;
@@ -460,6 +541,7 @@ export default function DetailScreen() {
           threadUserName: activeAdminThread.threadUserName,
           threadUserEmail: activeAdminThread.threadUserEmail,
           message: trimmed,
+          attachment,
         });
       } else {
         await sendUserMessage({
@@ -467,13 +549,121 @@ export default function DetailScreen() {
           alatId: alat.id,
           alatNama: alat.nama,
           message: trimmed,
+          attachment,
         });
       }
-      setChatInput("");
     } catch (error) {
+      if (!attachment && !chatInput) {
+        setChatInput(text);
+      }
       showActionError("Pesan gagal dikirim", error);
     } finally {
-      setIsSendingChat(false);
+      if (attachment) {
+        setIsSendingChat(false);
+      }
+    }
+  }
+
+  async function handleSendChat() {
+    await dispatchChatPayload(chatInput);
+  }
+
+  async function handleSendChatImage() {
+    if (isSendingChat) return;
+    try {
+      const picked = await pickImageFile({ maxDimension: 1024, quality: 0.78 });
+      if (!picked) return;
+      await dispatchChatPayload("", {
+        type: "image",
+        url: picked.uri,
+        name: picked.name,
+      });
+    } catch (error) {
+      showActionError("Gagal mengirim gambar", error);
+    }
+  }
+
+  async function handleSendChatFile() {
+    if (isSendingChat) return;
+    try {
+      const picked = await pickDocumentFile();
+      if (!picked) return;
+      await dispatchChatPayload("", {
+        type: "file",
+        url: picked.uri,
+        name: picked.name,
+      });
+    } catch (error) {
+      showActionError("Gagal mengirim file", error);
+    }
+  }
+
+  async function handleShareChatLocation() {
+    if (isSendingChat) return;
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== "granted") {
+        throw new Error("Izin lokasi tidak diberikan.");
+      }
+      const loc = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      const lat = loc.coords.latitude;
+      const lng = loc.coords.longitude;
+      const mapsUrl = `https://maps.google.com/?q=${lat},${lng}`;
+      await dispatchChatPayload(`Lokasi Terkini (${lat.toFixed(5)}, ${lng.toFixed(5)})`, {
+        type: "location",
+        url: mapsUrl,
+        name: "Lokasi Terkini",
+        latitude: lat,
+        longitude: lng,
+      });
+    } catch (error) {
+      showActionError("Gagal membagikan lokasi", error);
+    }
+  }
+
+  async function handleOpenChatAttachment(msg: ChatMessage) {
+    if (msg.attachmentType === "image" && msg.attachmentUrl) {
+      setPreviewImageUri(msg.attachmentUrl);
+      return;
+    }
+
+    if (msg.attachmentType === "location") {
+      const mapsUrl =
+        msg.attachmentUrl ||
+        (typeof msg.latitude === "number" && typeof msg.longitude === "number"
+          ? `https://maps.google.com/?q=${msg.latitude},${msg.longitude}`
+          : null);
+      if (mapsUrl) {
+        try {
+          await Linking.openURL(mapsUrl);
+        } catch (error) {
+          showActionError("Tidak dapat membuka peta", error);
+        }
+      }
+      return;
+    }
+
+    if (msg.attachmentType === "file" && msg.attachmentUrl) {
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        const anchor = document.createElement("a");
+        anchor.href = msg.attachmentUrl;
+        anchor.download = msg.attachmentName || "lampiran";
+        anchor.target = "_blank";
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        return;
+      }
+      try {
+        await Linking.openURL(msg.attachmentUrl);
+      } catch {
+        showActionError(
+          "Buka File",
+          new Error(`File "${msg.attachmentName || "Lampiran"}" tidak dapat dibuka langsung di perangkat ini.`),
+        );
+      }
     }
   }
 
@@ -774,48 +964,75 @@ export default function DetailScreen() {
                 </View>
               </View>
 
-              {!isAdmin && (
-                <View style={styles.composeCard}>
-                  <Text style={styles.composeTitle}>Tulis Ulasan Anda</Text>
-                  <View style={styles.starSelectRow}>
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <Pressable
-                        key={star}
-                        onPress={() => setNewReviewRating(star)}
-                        hitSlop={4}
-                      >
-                        <Ionicons
-                          name={star <= newReviewRating ? "star" : "star-outline"}
-                          size={22}
-                          color="#FACC15"
-                        />
-                      </Pressable>
-                    ))}
-                  </View>
-                  <TextInput
-                    value={newReviewText}
-                    onChangeText={setNewReviewText}
-                    placeholder="Bagikan pengalaman Anda menggunakan alat ini..."
-                    placeholderTextColor="#9CA3AF"
-                    multiline
-                    style={styles.composeInput}
-                  />
-                  <Pressable
-                    onPress={() => void handleAddReview()}
-                    style={({ pressed }) => [
-                      styles.composeBtn,
-                      (!newReviewText.trim() || isSavingReview) &&
-                        styles.buttonDisabled,
-                      pressed && styles.pressed,
-                    ]}
-                    disabled={!newReviewText.trim() || isSavingReview}
-                  >
-                    <Text style={styles.composeBtnText}>
-                      {isSavingReview ? "Mengirim..." : "Kirim Ulasan"}
+              {!isAdmin &&
+                (userHasReviewed ? (
+                  <View style={styles.adminInfoBanner}>
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={18}
+                      color="#15803D"
+                    />
+                    <Text style={styles.adminInfoBannerText}>
+                      Anda sudah memberikan ulasan untuk barang ini (maksimal 1
+                      ulasan per barang).
                     </Text>
-                  </Pressable>
-                </View>
-              )}
+                  </View>
+                ) : !userHasRented ? (
+                  <View style={styles.adminInfoBanner}>
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={18}
+                      color="#52525B"
+                    />
+                    <Text style={styles.adminInfoBannerText}>
+                      Anda dapat memberikan 1 ulasan setelah pesanan sewa barang
+                      ini disetujui (status Disewa atau Selesai).
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.composeCard}>
+                    <Text style={styles.composeTitle}>Tulis Ulasan Anda</Text>
+                    <View style={styles.starSelectRow}>
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Pressable
+                          key={star}
+                          onPress={() => setNewReviewRating(star)}
+                          hitSlop={4}
+                        >
+                          <Ionicons
+                            name={
+                              star <= newReviewRating ? "star" : "star-outline"
+                            }
+                            size={22}
+                            color="#FACC15"
+                          />
+                        </Pressable>
+                      ))}
+                    </View>
+                    <TextInput
+                      value={newReviewText}
+                      onChangeText={setNewReviewText}
+                      placeholder="Bagikan pengalaman Anda menggunakan alat ini..."
+                      placeholderTextColor="#9CA3AF"
+                      multiline
+                      style={styles.composeInput}
+                    />
+                    <Pressable
+                      onPress={() => void handleAddReview()}
+                      style={({ pressed }) => [
+                        styles.composeBtn,
+                        (!newReviewText.trim() || isSavingReview) &&
+                          styles.buttonDisabled,
+                        pressed && styles.pressed,
+                      ]}
+                      disabled={!newReviewText.trim() || isSavingReview}
+                    >
+                      <Text style={styles.composeBtnText}>
+                        {isSavingReview ? "Mengirim..." : "Kirim Ulasan"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))}
 
               <ScrollView
                 horizontal
@@ -1018,176 +1235,584 @@ export default function DetailScreen() {
           )}
 
           {activeTab === "chat" && (
-            <View style={styles.detailCard}>
-              <Text style={styles.itemTitle}>
-                {isAdmin ? "Chat dengan User" : "Chat dengan Admin"}
-              </Text>
-              <Text style={[styles.sectionLabelMuted, styles.tabSubtext]}>
-                {isAdmin
-                  ? `Balas pesan pengguna terkait ${alat.nama}.`
-                  : `Tanyakan ketersediaan, kondisi, atau penyewaan ${alat.nama}.`}
-              </Text>
+            <View style={styles.waContainer}>
+              {isAdmin && activeAdminThread === null ? (
+                <View style={styles.waListCard}>
+                  <View style={styles.waListHeader}>
+                    <View style={styles.waHeaderAvatar}>
+                      <Ionicons name="chatbubbles" size={18} color="#FFFFFF" />
+                    </View>
+                    <View style={styles.waHeaderTextCol}>
+                      <Text style={styles.waHeaderName}>
+                        Chat User — {alat.nama}
+                      </Text>
+                      <Text style={styles.waHeaderSub}>
+                        Pilih pengguna untuk membalas di ruang chat terpisah
+                      </Text>
+                    </View>
+                  </View>
 
-              {isAdmin && chatThreads.length > 0 && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.chatThreadRow}
-                >
-                  {chatThreads.map((thread) => {
-                    const active =
-                      activeAdminThread?.threadUserEmail.toLowerCase() ===
-                      thread.threadUserEmail.toLowerCase();
-                    return (
-                      <Pressable
-                        key={thread.threadUserEmail}
-                        onPress={() =>
-                          setSelectedThreadEmail(thread.threadUserEmail)
-                        }
-                        style={[
-                          styles.starFilterChip,
-                          active && styles.starFilterChipActive,
-                        ]}
-                      >
-                        <Ionicons
-                          name="person-outline"
-                          size={13}
-                          color={active ? "#FFFFFF" : "#18181B"}
-                        />
-                        <Text
-                          style={[
-                            styles.starFilterText,
-                            active && styles.starFilterTextActive,
-                          ]}
-                        >
-                          {thread.threadUserName} ({thread.messages.length})
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              )}
+                  {chatThreads.length === 0 ? (
+                    <View style={styles.emptyFilterBox}>
+                      <Ionicons
+                        name="chatbubbles-outline"
+                        size={30}
+                        color="#9CA3AF"
+                      />
+                      <Text style={styles.emptyFilterText}>
+                        Belum ada pesan chat dari pengguna untuk alat ini.
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.waThreadList}>
+                      {chatThreads.map((thread) => {
+                        const threadAvatar = getAvatarForUser(
+                          thread.threadUserId,
+                          thread.threadUserEmail,
+                        );
+                        return (
+                          <Pressable
+                            key={thread.threadKey}
+                            accessibilityRole="button"
+                            onPress={() => {
+                              setSelectedThreadKey(thread.threadKey);
+                              setAttachMenuOpen(false);
+                            }}
+                            style={({ pressed }) => [
+                              styles.waThreadItem,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <View style={styles.waThreadAvatar}>
+                              {threadAvatar ? (
+                                <Image
+                                  source={{ uri: threadAvatar }}
+                                  style={styles.waAvatarImage}
+                                  contentFit="cover"
+                                />
+                              ) : (
+                                <Text style={styles.waThreadAvatarText}>
+                                  {getInitials(thread.threadUserName)}
+                                </Text>
+                              )}
+                            </View>
 
-              {displayedChatMessages.length === 0 ? (
-                <View style={styles.emptyFilterBox}>
-                  <Ionicons
-                    name="chatbubbles-outline"
-                    size={28}
-                    color="#9CA3AF"
-                  />
-                  <Text style={styles.emptyFilterText}>
-                    {isAdmin
-                      ? "Belum ada pesan chat dari pengguna untuk alat ini."
-                      : "Belum ada pesan. Mulai chat dengan Admin sekarang."}
-                  </Text>
+                            <View style={styles.waThreadBody}>
+                              <View style={styles.waThreadTopRow}>
+                                <Text
+                                  numberOfLines={1}
+                                  style={styles.waThreadName}
+                                >
+                                  {thread.threadUserName}
+                                </Text>
+                                <Text style={styles.waThreadTime}>
+                                  {thread.lastMessage.timeLabel}
+                                </Text>
+                              </View>
+                              <Text
+                                numberOfLines={1}
+                                style={styles.waThreadEmail}
+                              >
+                                {thread.threadUserEmail}
+                              </Text>
+                              <View style={styles.waThreadBottomRow}>
+                                <Text
+                                  numberOfLines={1}
+                                  style={styles.waThreadPreview}
+                                >
+                                  {thread.lastMessage.senderRole === "admin"
+                                    ? `Anda: ${getChatPreviewText(thread.lastMessage)}`
+                                    : getChatPreviewText(thread.lastMessage)}
+                                </Text>
+                                <View style={styles.waThreadCountBadge}>
+                                  <Text style={styles.waThreadCountText}>
+                                    {thread.messages.length}
+                                  </Text>
+                                </View>
+                              </View>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
                 </View>
               ) : (
-                <View style={styles.chatMessagesWrap}>
-                  {displayedChatMessages.map((msg) => {
-                    const isMine = isAdmin
-                      ? msg.senderRole === "admin"
-                      : msg.senderRole === "user";
-                    return (
-                      <View
-                        key={msg.id}
-                        style={[
-                          styles.chatBubbleRow,
-                          isMine
-                            ? styles.chatBubbleRowMine
-                            : styles.chatBubbleRowOther,
-                        ]}
+                <View style={styles.waRoomCard}>
+                  <View style={styles.waRoomHeader}>
+                    {isAdmin && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Kembali ke daftar chat user"
+                        onPress={() => {
+                          setSelectedThreadKey(null);
+                          setAttachMenuOpen(false);
+                        }}
+                        style={styles.waBackBtn}
                       >
-                        <View
-                          style={[
-                            styles.chatBubble,
-                            isMine
-                              ? styles.chatBubbleMine
-                              : styles.chatBubbleOther,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.chatSenderLabel,
-                              isMine && styles.chatSenderLabelMine,
-                            ]}
-                          >
-                            {msg.senderRole === "admin"
-                              ? "Admin"
-                              : msg.senderName}
+                        <Ionicons
+                          name="arrow-back"
+                          size={20}
+                          color="#18181B"
+                        />
+                      </Pressable>
+                    )}
+
+                    {(() => {
+                      const roomAvatar = isAdmin
+                        ? getAvatarForUser(
+                            activeAdminThread?.threadUserId,
+                            activeAdminThread?.threadUserEmail,
+                          )
+                        : adminAvatarUrl;
+                      return (
+                        <View style={styles.waHeaderAvatar}>
+                          {roomAvatar ? (
+                            <Image
+                              source={{ uri: roomAvatar }}
+                              style={styles.waAvatarImage}
+                              contentFit="cover"
+                            />
+                          ) : (
+                            <Text style={styles.waHeaderAvatarText}>
+                              {isAdmin
+                                ? getInitials(
+                                    activeAdminThread?.threadUserName ?? "U",
+                                  )
+                                : getInitials(adminDisplayName || "Admin Toko")}
+                            </Text>
+                          )}
+                        </View>
+                      );
+                    })()}
+
+                    <View style={styles.waHeaderTextCol}>
+                      <Text numberOfLines={1} style={styles.waHeaderName}>
+                        {isAdmin
+                          ? activeAdminThread?.threadUserName
+                          : adminDisplayName || "Admin Toko"}
+                      </Text>
+                      <View style={styles.waOnlineRow}>
+                        <View style={styles.waOnlineDot} />
+                        <Text numberOfLines={1} style={styles.waHeaderSub}>
+                          {isAdmin
+                            ? `Online • ${activeAdminThread?.threadUserEmail ?? ""}`
+                            : `Online • ${alat.nama}`}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={styles.waCanvas}>
+                    <View style={styles.waContextCard}>
+                      <Text style={styles.waContextHeading}>
+                        {isAdmin
+                          ? "Pelanggan menanyakan alat ini"
+                          : "Kamu menanyakan alat ini"}
+                      </Text>
+                      <View style={styles.waContextBody}>
+                        <Image
+                          source={{ uri: alat.gambar }}
+                          style={styles.waContextThumb}
+                          contentFit="cover"
+                        />
+                        <View style={styles.waContextInfo}>
+                          <Text numberOfLines={1} style={styles.waContextTitle}>
+                            {alat.nama}
+                          </Text>
+                          <Text style={styles.waContextPrice}>
+                            Rp {alat.hargaSewa.toLocaleString("id-ID")} / hari
                           </Text>
                           <Text
                             style={[
-                              styles.chatBubbleText,
-                              isMine && styles.chatBubbleTextMine,
+                              styles.waContextStatus,
+                              alat.stok <= 0 && styles.waContextStatusEmpty,
                             ]}
                           >
-                            {msg.message}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.chatTimeText,
-                              isMine && styles.chatTimeTextMine,
-                            ]}
-                          >
-                            {msg.timeLabel}
+                            {alat.stok > 0
+                              ? `Tersedia (${alat.stok} unit)`
+                              : "Stok habis"}
                           </Text>
                         </View>
                       </View>
-                    );
-                  })}
-                </View>
-              )}
 
-              {(!isAdmin || activeAdminThread !== null) && (
-                <View style={styles.chatInputBar}>
-                  <TextInput
-                    value={chatInput}
-                    onChangeText={setChatInput}
-                    placeholder={
-                      isAdmin
-                        ? `Balas ${activeAdminThread?.threadUserName ?? "pengguna"}...`
-                        : "Tulis pesan ke Admin..."
-                    }
-                    placeholderTextColor="#9CA3AF"
-                    style={styles.chatTextInput}
-                    multiline
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Kirim pesan"
-                    disabled={!chatInput.trim() || isSendingChat}
-                    onPress={() => void handleSendChat()}
-                    style={({ pressed }) => [
-                      styles.chatSendBtn,
-                      (!chatInput.trim() || isSendingChat) &&
-                        styles.buttonDisabled,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Ionicons name="send" size={16} color="#FFFFFF" />
-                  </Pressable>
+                      {activeThreadOrder && (
+                        <View style={styles.waContextOrderMeta}>
+                          <View style={styles.waContextMetaRow}>
+                            <Text style={styles.waContextMetaLabel}>
+                              No. Pesanan
+                            </Text>
+                            <Text style={styles.waContextMetaValue}>
+                              #{activeThreadOrder.id} •{" "}
+                              {activeThreadOrder.status}
+                            </Text>
+                          </View>
+                          <View style={styles.waContextMetaRow}>
+                            <Text style={styles.waContextMetaLabel}>
+                              Total Sewa
+                            </Text>
+                            <Text style={styles.waContextMetaValue}>
+                              {activeThreadOrder.jumlah} unit ×{" "}
+                              {activeThreadOrder.hari} hari (Rp{" "}
+                              {activeThreadOrder.totalHarga.toLocaleString(
+                                "id-ID",
+                              )}
+                              )
+                            </Text>
+                          </View>
+                        </View>
+                      )}
+                    </View>
+
+                    {displayedChatMessages.length === 0 ? (
+                      <View style={styles.waEmptyBubble}>
+                        <Text style={styles.waEmptyText}>
+                          {isAdmin
+                            ? "Belum ada pesan dari pengguna ini."
+                            : "Belum ada pesan. Mulai percakapan dengan Admin sekarang."}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.chatMessagesWrap}>
+                        {displayedChatMessages.map((msg) => {
+                          const isMine = isAdmin
+                            ? msg.senderRole === "admin"
+                            : msg.senderRole === "user";
+                          const msgAvatar =
+                            msg.senderRole === "admin"
+                              ? adminAvatarUrl
+                              : getAvatarForUser(
+                                  msg.threadUserId,
+                                  msg.threadUserEmail,
+                                );
+                          const msgInitials = getInitials(
+                            msg.senderRole === "admin"
+                              ? adminDisplayName || "Admin"
+                              : msg.senderName,
+                          );
+                          return (
+                            <View
+                              key={msg.id}
+                              style={[
+                                styles.chatBubbleRow,
+                                isMine
+                                  ? styles.chatBubbleRowMine
+                                  : styles.chatBubbleRowOther,
+                              ]}
+                            >
+                              {!isMine && (
+                                <View style={styles.chatBubbleAvatar}>
+                                  {msgAvatar ? (
+                                    <Image
+                                      source={{ uri: msgAvatar }}
+                                      style={styles.waAvatarImage}
+                                      contentFit="cover"
+                                    />
+                                  ) : (
+                                    <Text style={styles.chatBubbleAvatarText}>
+                                      {msgInitials}
+                                    </Text>
+                                  )}
+                                </View>
+                              )}
+
+                              <View
+                                style={[
+                                  styles.chatBubble,
+                                  isMine
+                                    ? styles.chatBubbleMine
+                                    : styles.chatBubbleOther,
+                                ]}
+                              >
+                                {!isMine && (
+                                  <Text style={styles.chatSenderLabel}>
+                                    {msg.senderRole === "admin"
+                                      ? adminDisplayName || "Admin Toko"
+                                      : msg.senderName}
+                                  </Text>
+                                )}
+
+                                {msg.attachmentType === "image" &&
+                                  msg.attachmentUrl && (
+                                    <Pressable
+                                      onPress={() =>
+                                        void handleOpenChatAttachment(msg)
+                                      }
+                                      style={styles.waAttachmentImageWrap}
+                                    >
+                                      <Image
+                                        source={{ uri: msg.attachmentUrl }}
+                                        style={styles.waAttachmentImage}
+                                        contentFit="cover"
+                                      />
+                                    </Pressable>
+                                  )}
+
+                                {msg.attachmentType === "file" && (
+                                  <Pressable
+                                    onPress={() =>
+                                      void handleOpenChatAttachment(msg)
+                                    }
+                                    style={[
+                                      styles.waFileCard,
+                                      isMine && styles.waFileCardMine,
+                                    ]}
+                                  >
+                                    <View
+                                      style={[
+                                        styles.waFileIconBox,
+                                        isMine && styles.waFileIconBoxMine,
+                                      ]}
+                                    >
+                                      <Ionicons
+                                        name="document-text-outline"
+                                        size={20}
+                                        color={isMine ? "#FFFFFF" : "#18181B"}
+                                      />
+                                    </View>
+                                    <View style={styles.waFileMeta}>
+                                      <Text
+                                        numberOfLines={1}
+                                        style={[
+                                          styles.waFileName,
+                                          isMine && styles.waFileNameMine,
+                                        ]}
+                                      >
+                                        {msg.attachmentName || "Dokumen"}
+                                      </Text>
+                                      <Text
+                                        style={[
+                                          styles.waFileHint,
+                                          isMine && styles.waFileHintMine,
+                                        ]}
+                                      >
+                                        Ketuk untuk membuka / unduh
+                                      </Text>
+                                    </View>
+                                  </Pressable>
+                                )}
+
+                                {msg.attachmentType === "location" && (
+                                  <Pressable
+                                    onPress={() =>
+                                      void handleOpenChatAttachment(msg)
+                                    }
+                                    style={[
+                                      styles.waLocationCard,
+                                      isMine && styles.waFileCardMine,
+                                    ]}
+                                  >
+                                    <View
+                                      style={[
+                                        styles.waLocationIconBox,
+                                        isMine && styles.waFileIconBoxMine,
+                                      ]}
+                                    >
+                                      <Ionicons
+                                        name="location"
+                                        size={20}
+                                        color={isMine ? "#FFFFFF" : "#18181B"}
+                                      />
+                                    </View>
+                                    <View style={styles.waFileMeta}>
+                                      <Text
+                                        style={[
+                                          styles.waFileName,
+                                          isMine && styles.waFileNameMine,
+                                        ]}
+                                      >
+                                        Lokasi Terkini
+                                      </Text>
+                                      <Text
+                                        style={[
+                                          styles.waFileHint,
+                                          isMine && styles.waFileHintMine,
+                                        ]}
+                                      >
+                                        {typeof msg.latitude === "number" &&
+                                        typeof msg.longitude === "number"
+                                          ? `${msg.latitude.toFixed(5)}, ${msg.longitude.toFixed(5)} • Buka Maps`
+                                          : "Ketuk untuk buka Maps"}
+                                      </Text>
+                                    </View>
+                                  </Pressable>
+                                )}
+
+                                {msg.message.trim().length > 0 &&
+                                  !msg.attachmentType && (
+                                    <Text
+                                      style={[
+                                        styles.chatBubbleText,
+                                        isMine && styles.chatBubbleTextMine,
+                                      ]}
+                                    >
+                                      {msg.message}
+                                    </Text>
+                                  )}
+
+                                <View style={styles.waTimeRow}>
+                                  <Text
+                                    style={[
+                                      styles.chatTimeText,
+                                      isMine && styles.chatTimeTextMine,
+                                    ]}
+                                  >
+                                    {msg.timeLabel}
+                                  </Text>
+                                  {isMine && (
+                                    <Ionicons
+                                      name="checkmark-done"
+                                      size={14}
+                                      color="#D4D4D8"
+                                    />
+                                  )}
+                                </View>
+                              </View>
+
+                              {isMine && (
+                                <View style={styles.chatBubbleAvatar}>
+                                  {msgAvatar ? (
+                                    <Image
+                                      source={{ uri: msgAvatar }}
+                                      style={styles.waAvatarImage}
+                                      contentFit="cover"
+                                    />
+                                  ) : (
+                                    <Text style={styles.chatBubbleAvatarText}>
+                                      {msgInitials}
+                                    </Text>
+                                  )}
+                                </View>
+                              )}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
+
+                  {attachMenuOpen && (
+                    <View style={styles.waAttachDrawer}>
+                      <Pressable
+                        disabled={isSendingChat}
+                        onPress={() => void handleSendChatImage()}
+                        style={({ pressed }) => [
+                          styles.waAttachItem,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <View style={styles.waAttachIconCircle}>
+                          <Ionicons
+                            name="image-outline"
+                            size={18}
+                            color="#18181B"
+                          />
+                        </View>
+                        <Text style={styles.waAttachLabel}>Gambar</Text>
+                      </Pressable>
+
+                      <Pressable
+                        disabled={isSendingChat}
+                        onPress={() => void handleSendChatFile()}
+                        style={({ pressed }) => [
+                          styles.waAttachItem,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <View style={styles.waAttachIconCircle}>
+                          <Ionicons
+                            name="document-attach-outline"
+                            size={18}
+                            color="#18181B"
+                          />
+                        </View>
+                        <Text style={styles.waAttachLabel}>File</Text>
+                      </Pressable>
+
+                      <Pressable
+                        disabled={isSendingChat}
+                        onPress={() => void handleShareChatLocation()}
+                        style={({ pressed }) => [
+                          styles.waAttachItem,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <View style={styles.waAttachIconCircle}>
+                          <Ionicons
+                            name="location-outline"
+                            size={18}
+                            color="#18181B"
+                          />
+                        </View>
+                        <Text style={styles.waAttachLabel}>Lokasi</Text>
+                      </Pressable>
+                    </View>
+                  )}
+
+                  <View style={styles.chatInputBar}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Lampiran chat"
+                      disabled={isSendingChat}
+                      onPress={() => setAttachMenuOpen((prev) => !prev)}
+                      style={({ pressed }) => [
+                        styles.waPlusBtn,
+                        attachMenuOpen && styles.waPlusBtnActive,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name={attachMenuOpen ? "close" : "add"}
+                        size={20}
+                        color={attachMenuOpen ? "#FFFFFF" : "#18181B"}
+                      />
+                    </Pressable>
+
+                    <TextInput
+                      value={chatInput}
+                      onChangeText={setChatInput}
+                      placeholder={
+                        isAdmin
+                          ? `Balas ${activeAdminThread?.threadUserName ?? "pengguna"}...`
+                          : "Tulis Pesan..."
+                      }
+                      placeholderTextColor="#71717A"
+                      style={styles.chatTextInput}
+                      multiline
+                    />
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Kirim pesan"
+                      disabled={!chatInput.trim()}
+                      onPress={() => void handleSendChat()}
+                      style={({ pressed }) => [
+                        styles.chatSendBtn,
+                        !chatInput.trim() && styles.buttonDisabled,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons name="send" size={16} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
                 </View>
               )}
             </View>
           )}
         </ScrollView>
 
-        {!isAdmin && (
+        {showFloatingRentBar && (
           <View
             style={[
               styles.floatingBar,
               { bottom: bottomBarOffset },
             ]}
           >
-            <Text style={styles.floatingDailyPrice} numberOfLines={1}>
-              Rp {alat.hargaSewa.toLocaleString("id-ID")}/hr
-            </Text>
-
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
                 alat.stok > 0
-                  ? `Sewa sekarang seharga Rp ${alat.hargaSewa.toLocaleString("id-ID")} per hari`
+                  ? `Sewa ${alat.nama}`
                   : "Stok habis"
               }
               disabled={alat.stok <= 0}
@@ -1198,13 +1823,37 @@ export default function DetailScreen() {
                 pressed && alat.stok > 0 && styles.pressed,
               ]}
             >
-              <Ionicons name="basket-outline" size={18} color="#FFFFFF" />
               <Text style={styles.floatingCtaText} numberOfLines={1}>
                 {alat.stok > 0 ? "Sewa" : "Stok Habis"}
               </Text>
             </Pressable>
           </View>
         )}
+
+        <Modal
+          visible={previewImageUri !== null}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setPreviewImageUri(null)}
+        >
+          <View style={styles.imagePreviewBackdrop}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tutup pratinjau gambar"
+              onPress={() => setPreviewImageUri(null)}
+              style={styles.imagePreviewCloseBtn}
+            >
+              <Ionicons name="close" size={24} color="#FFFFFF" />
+            </Pressable>
+            {previewImageUri && (
+              <Image
+                source={{ uri: previewImageUri }}
+                style={styles.imagePreviewFull}
+                contentFit="contain"
+              />
+            )}
+          </View>
+        </Modal>
 
         <Modal
           visible={modalVisible}
@@ -1228,14 +1877,86 @@ export default function DetailScreen() {
                   {alat.stok} unit
                 </Text>
 
-                <Text style={styles.inputLabel}>Jumlah Unit</Text>
-                <TextInput
-                  value={jumlahText}
-                  onChangeText={setJumlahText}
-                  keyboardType="numeric"
-                  placeholder="1"
-                  style={styles.input}
-                />
+                <View style={styles.durationStepperCard}>
+                  <View style={styles.durationStepperInfo}>
+                    <Text style={styles.durationStepperTitle}>Jumlah Unit</Text>
+                    <Text style={styles.durationStepperPrice}>
+                      Tersedia {alat.stok} unit
+                    </Text>
+                  </View>
+
+                  <View style={styles.durationStepperControls}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Kurangi jumlah unit"
+                      disabled={jumlahNum <= 1}
+                      onPress={() => {
+                        const current = Number(jumlahText) || 1;
+                        setJumlahText(String(Math.max(1, current - 1)));
+                      }}
+                      style={({ pressed }) => [
+                        styles.stepperBtnMinus,
+                        jumlahNum <= 1 && styles.stepperBtnDisabled,
+                        pressed && jumlahNum > 1 && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name="remove"
+                        size={20}
+                        color={jumlahNum <= 1 ? "#9CA3AF" : "#18181B"}
+                      />
+                    </Pressable>
+
+                    <View style={styles.stepperValueWrap}>
+                      <TextInput
+                        accessibilityLabel="Jumlah unit sewa"
+                        value={jumlahText}
+                        onChangeText={(text) =>
+                          setJumlahText(text.replace(/[^0-9]/g, ""))
+                        }
+                        onBlur={() => {
+                          const parsed = Number(jumlahText);
+                          if (!jumlahText.trim() || parsed < 1) {
+                            setJumlahText("1");
+                          } else if (alat.stok > 0 && parsed > alat.stok) {
+                            setJumlahText(String(alat.stok));
+                          }
+                        }}
+                        keyboardType="numeric"
+                        placeholder="1"
+                        placeholderTextColor="#9CA3AF"
+                        selectTextOnFocus
+                        style={styles.stepperValueInput}
+                      />
+                      <Text style={styles.stepperValueUnit}>unit</Text>
+                    </View>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Tambah jumlah unit"
+                      disabled={alat.stok > 0 && jumlahNum >= alat.stok}
+                      onPress={() => {
+                        const current = Number(jumlahText) || 0;
+                        const next =
+                          alat.stok > 0
+                            ? Math.min(alat.stok, current + 1)
+                            : current + 1;
+                        setJumlahText(String(next));
+                      }}
+                      style={({ pressed }) => [
+                        styles.stepperBtnPlus,
+                        alat.stok > 0 &&
+                          jumlahNum >= alat.stok &&
+                          styles.stepperBtnPlusDisabled,
+                        pressed &&
+                          !(alat.stok > 0 && jumlahNum >= alat.stok) &&
+                          styles.pressed,
+                      ]}
+                    >
+                      <Ionicons name="add" size={20} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
+                </View>
 
                 <View style={styles.durationStepperCard}>
                   <View style={styles.durationStepperInfo}>
@@ -1249,32 +1970,57 @@ export default function DetailScreen() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Kurangi durasi sewa"
-                      disabled={hariCount <= 1}
-                      onPress={() =>
-                        setHariCount((prev) => Math.max(1, prev - 1))
-                      }
+                      disabled={(Number(hariText) || 1) <= 1}
+                      onPress={() => {
+                        const current = Number(hariText) || 1;
+                        setHariText(String(Math.max(1, current - 1)));
+                      }}
                       style={({ pressed }) => [
                         styles.stepperBtnMinus,
-                        hariCount <= 1 && styles.stepperBtnDisabled,
-                        pressed && hariCount > 1 && styles.pressed,
+                        (Number(hariText) || 1) <= 1 &&
+                          styles.stepperBtnDisabled,
+                        pressed &&
+                          (Number(hariText) || 1) > 1 &&
+                          styles.pressed,
                       ]}
                     >
                       <Ionicons
                         name="remove"
                         size={20}
-                        color={hariCount <= 1 ? "#9CA3AF" : "#18181B"}
+                        color={
+                          (Number(hariText) || 1) <= 1 ? "#9CA3AF" : "#18181B"
+                        }
                       />
                     </Pressable>
 
                     <View style={styles.stepperValueWrap}>
-                      <Text style={styles.stepperValueNumber}>{hariCount}</Text>
+                      <TextInput
+                        accessibilityLabel="Durasi sewa dalam hari"
+                        value={hariText}
+                        onChangeText={(text) =>
+                          setHariText(text.replace(/[^0-9]/g, ""))
+                        }
+                        onBlur={() => {
+                          if (!hariText.trim() || Number(hariText) < 1) {
+                            setHariText("1");
+                          }
+                        }}
+                        keyboardType="numeric"
+                        placeholder="1"
+                        placeholderTextColor="#9CA3AF"
+                        selectTextOnFocus
+                        style={styles.stepperValueInput}
+                      />
                       <Text style={styles.stepperValueUnit}>hari</Text>
                     </View>
 
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Tambah durasi sewa"
-                      onPress={() => setHariCount((prev) => prev + 1)}
+                      onPress={() => {
+                        const current = Number(hariText) || 0;
+                        setHariText(String(current + 1));
+                      }}
                       style={({ pressed }) => [
                         styles.stepperBtnPlus,
                         pressed && styles.pressed,
@@ -1368,14 +2114,14 @@ export default function DetailScreen() {
 const styles = StyleSheet.create({
   outerContainer: {
     flex: 1,
-    backgroundColor: isWeb ? "#F4F4F5" : "#F7F7FA",
+    backgroundColor: "#F7F5F4",
     alignItems: "center",
   },
   container: {
     flex: 1,
     width: "100%",
     maxWidth: isWeb ? 680 : 900,
-    backgroundColor: "#F7F7FA",
+    backgroundColor: "#F7F5F4",
     position: "relative",
     overflow: "hidden",
   },
@@ -1385,7 +2131,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#F7F7FA",
+    backgroundColor: "#F7F5F4",
   },
   circleIconBtn: {
     width: 44,
@@ -1394,13 +2140,13 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     justifyContent: "center",
     alignItems: "center",
-    boxShadow: "0px 4px 12px rgba(17, 24, 39, 0.06)",
+    boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.06)",
     elevation: 2,
   },
   headerTitle: {
     fontSize: 17,
     fontWeight: "700",
-    color: "#111827",
+    color: "#18181B",
   },
   headerSpacer: {
     width: 44,
@@ -1954,34 +2700,20 @@ const styles = StyleSheet.create({
   floatingBar: {
     position: "absolute",
     alignSelf: "center",
-    maxWidth: "92%",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "transparent",
     borderRadius: 999,
-    paddingVertical: 7,
-    paddingLeft: 20,
-    paddingRight: 7,
-    flexDirection: "row",
     alignItems: "center",
-    gap: 14,
-    borderWidth: 1,
-    borderColor: "rgba(17, 24, 39, 0.05)",
-    boxShadow: "0px 10px 28px rgba(17, 24, 39, 0.14)",
-    elevation: 8,
-  },
-  floatingDailyPrice: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#6B7280",
-    flexShrink: 1,
+    justifyContent: "center",
   },
   floatingCtaButton: {
     backgroundColor: "#18181B",
     borderRadius: 999,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    flexDirection: "row",
+    paddingHorizontal: 32,
+    paddingVertical: 14,
     alignItems: "center",
-    gap: 8,
+    justifyContent: "center",
+    boxShadow: "0px 10px 28px rgba(17, 24, 39, 0.22)",
+    elevation: 8,
   },
   floatingCtaDisabled: {
     backgroundColor: "#9CA3AF",
@@ -2084,7 +2816,7 @@ const styles = StyleSheet.create({
   durationStepperPrice: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#4F46E5",
+    color: "#52525B",
     marginTop: 3,
   },
   durationStepperControls: {
@@ -2107,20 +2839,27 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 999,
-    backgroundColor: "#4F46E5",
+    backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
+  },
+  stepperBtnPlusDisabled: {
+    backgroundColor: "#9CA3AF",
   },
   stepperValueWrap: {
-    minWidth: 32,
+    minWidth: 40,
     alignItems: "center",
     justifyContent: "center",
   },
-  stepperValueNumber: {
+  stepperValueInput: {
     fontSize: 17,
     fontWeight: "800",
-    color: "#111827",
+    color: "#18181B",
     lineHeight: 20,
+    textAlign: "center",
+    minWidth: 36,
+    paddingVertical: 0,
+    paddingHorizontal: 2,
   },
   stepperValueUnit: {
     fontSize: 11.5,
@@ -2232,16 +2971,276 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "bold",
   },
-  chatThreadRow: {
+  waContainer: {
+    width: "100%",
+  },
+  waListCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 8px 20px rgba(24, 24, 27, 0.05)",
+    elevation: 2,
+  },
+  waListHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 16,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#F4F4F5",
+  },
+  waThreadList: {
+    paddingVertical: 4,
+  },
+  waThreadItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F4F4F5",
+  },
+  waThreadAvatar: {
+    width: 46,
+    height: 46,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  waAvatarImage: {
+    width: "100%",
+    height: "100%",
+  },
+  waThreadAvatarText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  waThreadBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  waThreadTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 8,
-    paddingBottom: 14,
+  },
+  waThreadName: {
+    fontSize: 14.5,
+    fontWeight: "800",
+    color: "#18181B",
+    flex: 1,
+  },
+  waThreadTime: {
+    fontSize: 11,
+    color: "#71717A",
+  },
+  waThreadEmail: {
+    fontSize: 11.5,
+    color: "#71717A",
+  },
+  waThreadBottomRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 2,
+  },
+  waThreadPreview: {
+    flex: 1,
+    fontSize: 12.5,
+    color: "#52525B",
+  },
+  waThreadCountBadge: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    backgroundColor: "#18181B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waThreadCountText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  waRoomCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    boxShadow: "0px 8px 20px rgba(24, 24, 27, 0.05)",
+    elevation: 2,
+  },
+  waRoomHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#F4F4F5",
+  },
+  waBackBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waHeaderAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  waHeaderAvatarText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  waHeaderTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  waHeaderName: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#18181B",
+  },
+  waOnlineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 2,
+  },
+  waOnlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: "#15803D",
+  },
+  waHeaderSub: {
+    fontSize: 11.5,
+    color: "#52525B",
+    flex: 1,
+  },
+  waCanvas: {
+    backgroundColor: "#F7F5F4",
+    padding: 14,
+    gap: 12,
+    minHeight: 240,
+  },
+  waContextCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    gap: 10,
+  },
+  waContextHeading: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  waContextBody: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#F9F9FB",
+    borderRadius: 12,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.05)",
+  },
+  waContextThumb: {
+    width: 52,
+    height: 52,
+    borderRadius: 10,
+    backgroundColor: "#F4F4F5",
+  },
+  waContextInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  waContextTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  waContextPrice: {
+    fontSize: 12,
+    color: "#52525B",
+    fontWeight: "600",
+  },
+  waContextStatus: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#15803D",
+  },
+  waContextStatusEmpty: {
+    color: "#B91C1C",
+  },
+  waContextOrderMeta: {
+    borderTopWidth: 1,
+    borderTopColor: "#F4F4F5",
+    paddingTop: 8,
+    gap: 4,
+  },
+  waContextMetaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  waContextMetaLabel: {
+    fontSize: 11.5,
+    color: "#71717A",
+  },
+  waContextMetaValue: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#18181B",
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  waEmptyBubble: {
+    alignSelf: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  waEmptyText: {
+    fontSize: 12.5,
+    color: "#52525B",
+    textAlign: "center",
   },
   chatMessagesWrap: {
-    gap: 10,
-    marginBottom: 14,
+    gap: 8,
   },
   chatBubbleRow: {
     flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 6,
     width: "100%",
   },
   chatBubbleRowMine: {
@@ -2250,28 +3249,43 @@ const styles = StyleSheet.create({
   chatBubbleRowOther: {
     justifyContent: "flex-start",
   },
+  chatBubbleAvatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  chatBubbleAvatarText: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
+    fontWeight: "800",
+  },
   chatBubble: {
-    maxWidth: "82%",
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 3,
+    maxWidth: "76%",
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 4,
+    boxShadow: "0px 2px 6px rgba(24, 24, 27, 0.06)",
+    elevation: 1,
   },
   chatBubbleMine: {
     backgroundColor: "#18181B",
-    borderBottomRightRadius: 6,
+    borderTopRightRadius: 4,
   },
   chatBubbleOther: {
-    backgroundColor: "#F4F4F5",
-    borderBottomLeftRadius: 6,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.06)",
+    borderTopLeftRadius: 4,
   },
   chatSenderLabel: {
     fontSize: 11,
-    fontWeight: "700",
-    color: "#71717A",
-  },
-  chatSenderLabelMine: {
-    color: "#D4D4D8",
+    fontWeight: "800",
+    color: "#52525B",
   },
   chatBubbleText: {
     fontSize: 13.5,
@@ -2281,34 +3295,151 @@ const styles = StyleSheet.create({
   chatBubbleTextMine: {
     color: "#FFFFFF",
   },
+  waTimeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 4,
+    marginTop: 2,
+  },
   chatTimeText: {
     fontSize: 10,
-    color: "#A1A1AA",
-    alignSelf: "flex-end",
-    marginTop: 2,
+    color: "#71717A",
   },
   chatTimeTextMine: {
     color: "#D4D4D8",
   },
+  waAttachmentImageWrap: {
+    borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: "#F4F4F5",
+  },
+  waAttachmentImage: {
+    width: 210,
+    height: 165,
+    borderRadius: 12,
+  },
+  waFileCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#F7F5F4",
+    borderRadius: 12,
+    padding: 9,
+    minWidth: 190,
+  },
+  waFileCardMine: {
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+  },
+  waFileIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waFileIconBoxMine: {
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
+  },
+  waLocationCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#F7F5F4",
+    borderRadius: 12,
+    padding: 9,
+    minWidth: 190,
+  },
+  waLocationIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waFileMeta: {
+    flex: 1,
+    minWidth: 0,
+  },
+  waFileName: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  waFileNameMine: {
+    color: "#FFFFFF",
+  },
+  waFileHint: {
+    fontSize: 11,
+    color: "#52525B",
+    marginTop: 1,
+  },
+  waFileHintMine: {
+    color: "#D4D4D8",
+  },
+  waAttachDrawer: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    backgroundColor: "#F9F9FB",
+    borderTopWidth: 1,
+    borderTopColor: "#F4F4F5",
+  },
+  waAttachItem: {
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+  },
+  waAttachIconCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waAttachLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#18181B",
+  },
   chatInputBar: {
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 10,
-    marginTop: 6,
-    backgroundColor: "#F8F8FC",
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    paddingLeft: 14,
-    paddingRight: 6,
-    paddingVertical: 6,
+    gap: 8,
+    backgroundColor: "#FFFFFF",
+    borderTopWidth: 1,
+    borderTopColor: "#F4F4F5",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  waPlusBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waPlusBtnActive: {
+    backgroundColor: "#18181B",
   },
   chatTextInput: {
     flex: 1,
     fontSize: 13.5,
-    color: "#111827",
+    color: "#18181B",
+    backgroundColor: "#F7F5F4",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     maxHeight: 96,
-    paddingVertical: 6,
   },
   chatSendBtn: {
     width: 38,
@@ -2317,5 +3448,28 @@ const styles = StyleSheet.create({
     backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
+  },
+  imagePreviewBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.9)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 16,
+  },
+  imagePreviewCloseBtn: {
+    position: "absolute",
+    top: 40,
+    right: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 10,
+  },
+  imagePreviewFull: {
+    width: "100%",
+    height: "80%",
   },
 });

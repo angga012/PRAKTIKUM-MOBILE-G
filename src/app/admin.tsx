@@ -28,6 +28,12 @@ import { pickImageFile } from "@/lib/imagePicker";
 import type { Alat } from "@/Types/alat";
 
 const isWeb = Platform.OS === "web";
+
+function formatRibuan(value: string): string {
+  const digits = value.replace(/[^0-9]/g, "").replace(/^0+(?=\d)/, "");
+  if (!digits) return "";
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
 const KATEGORI_LIST = [
   "Semua",
   "Peralatan Listrik",
@@ -105,7 +111,7 @@ export default function AdminScreen() {
   const [postNama, setPostNama] = useState("");
   const [postKategori, setPostKategori] = useState("Peralatan Listrik");
   const [postHargaSewa, setPostHargaSewa] = useState("");
-  const [postStok, setPostStok] = useState("");
+  const [postStokText, setPostStokText] = useState("1");
   const [postDeskripsi, setPostDeskripsi] = useState("");
   const [postGambar, setPostGambar] = useState("");
   const [postGambarName, setPostGambarName] = useState("");
@@ -192,7 +198,7 @@ export default function AdminScreen() {
     setEditingId(item.id);
     setNama(item.nama);
     setKategori(item.kategori);
-    setHargaSewa(String(item.hargaSewa));
+    setHargaSewa(formatRibuan(String(item.hargaSewa)));
     setStok(String(item.stok));
     setDeskripsi(item.deskripsi);
     setGambar(item.gambar);
@@ -217,27 +223,33 @@ export default function AdminScreen() {
     setPostNama("");
     setPostKategori("Peralatan Listrik");
     setPostHargaSewa("");
-    setPostStok("");
+    setPostStokText("1");
     setPostDeskripsi("");
     setPostGambar("");
     setPostGambarName("");
     setPostError(null);
   }
 
+  const parsedPostStok = Number(postStokText);
+
   async function handlePostBarang() {
     if (isPosting) return;
     setPostError(null);
 
     const cleanNama = postNama.trim();
-    const cleanKategori = postKategori.trim() || "Peralatan Kerja";
-    const parsedHarga = Number(postHargaSewa);
-    const parsedStok = Number(postStok);
+    const cleanKategori = postKategori.trim();
+    const parsedHarga = Number(postHargaSewa.replace(/[^0-9]/g, ""));
+    const parsedStok = Number(postStokText.replace(/[^0-9]/g, ""));
     const cleanDeskripsi =
       postDeskripsi.trim() || "Alat berkualitas dan siap disewa.";
     const cleanGambar = postGambar.trim();
 
     if (!cleanNama) {
       setPostError("Nama barang wajib diisi.");
+      return;
+    }
+    if (!cleanKategori) {
+      setPostError("Kategori barang wajib diisi.");
       return;
     }
     if (!Number.isFinite(parsedHarga) || parsedHarga <= 0) {
@@ -321,7 +333,7 @@ export default function AdminScreen() {
   async function handleSave() {
     const cleanNama = nama.trim();
     const cleanKategori = kategori.trim() || "Peralatan Kerja";
-    const parsedHarga = Number(hargaSewa);
+    const parsedHarga = Number(hargaSewa.replace(/[^0-9]/g, ""));
     const parsedStok = Number(stok);
     const cleanDeskripsi = deskripsi.trim() || "Tidak ada deskripsi.";
     const cleanGambar = gambar.trim();
@@ -465,10 +477,40 @@ export default function AdminScreen() {
           </Pressable>
 
           <Text style={styles.headerBarTitle}>
-            {isKonfirmasiView ? "Konfirmasi Pesanan" : "Posting Barang"}
+            {isKonfirmasiView
+              ? "Konfirmasi Pesanan"
+              : activeTab === "katalog"
+                ? "Kelola Katalog"
+                : "Posting Barang"}
           </Text>
 
-          <View style={styles.headerSpacer} />
+          {!isKonfirmasiView ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                activeTab === "katalog"
+                  ? "Buka Posting Barang"
+                  : "Kelola Katalog Alat"
+              }
+              onPress={() =>
+                setActiveTab((prev) =>
+                  prev === "katalog" ? "posting" : "katalog",
+                )
+              }
+              style={({ pressed }) => [
+                styles.circleActionDarkBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name={activeTab === "katalog" ? "add" : "settings"}
+                size={21}
+                color="#FFFFFF"
+              />
+            </Pressable>
+          ) : (
+            <View style={styles.headerSpacer} />
+          )}
         </View>
 
         <ScrollView
@@ -481,58 +523,6 @@ export default function AdminScreen() {
           <View pointerEvents="none" style={styles.topBackdrop} />
 
           <View style={styles.content}>
-            {!isKonfirmasiView && (
-              <View style={styles.segmentedPillWrap}>
-                <Pressable
-                  onPress={() => setActiveTab("katalog")}
-                  style={({ pressed }) => [
-                    styles.segmentedPillBtn,
-                    activeTab === "katalog" && styles.segmentedPillBtnActive,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Ionicons
-                    name="grid-outline"
-                    size={16}
-                    color={activeTab === "katalog" ? "#FFFFFF" : "#52525B"}
-                  />
-                  <Text
-                    style={[
-                      styles.segmentedPillText,
-                      activeTab === "katalog" &&
-                        styles.segmentedPillTextActive,
-                    ]}
-                  >
-                    Katalog ({alatList.length})
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setActiveTab("posting")}
-                  style={({ pressed }) => [
-                    styles.segmentedPillBtn,
-                    activeTab === "posting" && styles.segmentedPillBtnActive,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Ionicons
-                    name="add-circle-outline"
-                    size={16}
-                    color={activeTab === "posting" ? "#FFFFFF" : "#52525B"}
-                  />
-                  <Text
-                    style={[
-                      styles.segmentedPillText,
-                      activeTab === "posting" &&
-                        styles.segmentedPillTextActive,
-                    ]}
-                  >
-                    Posting Barang
-                  </Text>
-                </Pressable>
-              </View>
-            )}
-
             {feedback && (
               <View style={styles.feedbackBox}>
                 <Ionicons
@@ -567,7 +557,7 @@ export default function AdminScreen() {
                   </View>
                 </View>
 
-                <Text style={styles.inputLabel}>Nama Barang *</Text>
+                <Text style={styles.inputLabel}>Nama Barang</Text>
                 <TextInput
                   value={postNama}
                   onChangeText={setPostNama}
@@ -576,11 +566,17 @@ export default function AdminScreen() {
                   style={styles.input}
                 />
 
-                <Text style={styles.inputLabel}>Kategori Barang *</Text>
-                <View style={styles.chipWrapRow}>
-                  {KATEGORI_LIST.filter((kat) => kat !== "Semua").map(
-                    (kat) => {
-                      const selected = postKategori === kat;
+                <Text style={styles.inputLabel}>Kategori Barang</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipScrollRow}
+                >
+                  {categories
+                    .filter((kat) => kat !== "Semua")
+                    .map((kat) => {
+                      const selected =
+                        postKategori.trim().toLowerCase() === kat.toLowerCase();
                       return (
                         <Pressable
                           key={kat}
@@ -601,46 +597,111 @@ export default function AdminScreen() {
                           </Text>
                         </Pressable>
                       );
-                    },
-                  )}
-                </View>
+                    })}
+                </ScrollView>
+
                 <TextInput
                   value={postKategori}
                   onChangeText={setPostKategori}
-                  placeholder="Atau ketik kategori lainnya..."
+                  placeholder="Ketik kategori barang sendiri..."
                   placeholderTextColor="#9CA3AF"
-                  style={[styles.input, { marginTop: 10 }]}
+                  style={[styles.input, styles.categoryCustomInput]}
                 />
 
                 <View style={styles.rowTwo}>
                   <View style={styles.halfCol}>
-                    <Text style={styles.inputLabel}>
-                      Harga Sewa (Rp / hari) *
-                    </Text>
-                    <TextInput
-                      value={postHargaSewa}
-                      onChangeText={setPostHargaSewa}
-                      keyboardType="numeric"
-                      placeholder="50000"
-                      placeholderTextColor="#9CA3AF"
-                      style={styles.input}
-                    />
+                    <Text style={styles.inputLabel}>Harga Sewa</Text>
+                    <View style={styles.priceInputWrap}>
+                      <Text
+                        style={[
+                          styles.pricePrefix,
+                          postHargaSewa.length > 0 && styles.pricePrefixFilled,
+                        ]}
+                      >
+                        Rp.
+                      </Text>
+                      <TextInput
+                        value={postHargaSewa}
+                        onChangeText={(text) =>
+                          setPostHargaSewa(formatRibuan(text))
+                        }
+                        keyboardType="numeric"
+                        placeholder="50.000"
+                        placeholderTextColor="#9CA3AF"
+                        style={styles.priceInputInner}
+                      />
+                    </View>
                   </View>
 
                   <View style={styles.halfCol}>
-                    <Text style={styles.inputLabel}>Stok Unit *</Text>
-                    <TextInput
-                      value={postStok}
-                      onChangeText={setPostStok}
-                      keyboardType="numeric"
-                      placeholder="5"
-                      placeholderTextColor="#9CA3AF"
-                      style={styles.input}
-                    />
+                    <Text style={styles.inputLabel}>Stok Unit</Text>
+                    <View style={styles.stockStepperBox}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Kurangi stok unit"
+                        disabled={!Number.isFinite(parsedPostStok) || parsedPostStok <= 1}
+                        onPress={() => {
+                          const current = Number(postStokText) || 1;
+                          setPostStokText(String(Math.max(1, current - 1)));
+                        }}
+                        style={({ pressed }) => [
+                          styles.stockStepperBtnMinus,
+                          (!Number.isFinite(parsedPostStok) || parsedPostStok <= 1) &&
+                            styles.stockStepperBtnDisabled,
+                          pressed && parsedPostStok > 1 && styles.pressed,
+                        ]}
+                      >
+                        <Ionicons
+                          name="remove"
+                          size={18}
+                          color={
+                            !Number.isFinite(parsedPostStok) || parsedPostStok <= 1
+                              ? "#9CA3AF"
+                              : "#18181B"
+                          }
+                        />
+                      </Pressable>
+
+                      <View style={styles.stockStepperValueWrap}>
+                        <TextInput
+                          accessibilityLabel="Jumlah stok unit"
+                          value={postStokText}
+                          onChangeText={(text) =>
+                            setPostStokText(text.replace(/[^0-9]/g, ""))
+                          }
+                          onBlur={() => {
+                            if (!postStokText.trim() || Number(postStokText) < 1) {
+                              setPostStokText("1");
+                            }
+                          }}
+                          keyboardType="numeric"
+                          placeholder="1"
+                          placeholderTextColor="#9CA3AF"
+                          selectTextOnFocus
+                          style={styles.stockStepperNumberInput}
+                        />
+                        <Text style={styles.stockStepperUnit}>unit</Text>
+                      </View>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Tambah stok unit"
+                        onPress={() => {
+                          const current = Number(postStokText) || 0;
+                          setPostStokText(String(current + 1));
+                        }}
+                        style={({ pressed }) => [
+                          styles.stockStepperBtnPlus,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Ionicons name="add" size={18} color="#FFFFFF" />
+                      </Pressable>
+                    </View>
                   </View>
                 </View>
 
-                <Text style={styles.inputLabel}>Foto Barang *</Text>
+                <Text style={styles.inputLabel}>Foto Barang</Text>
                 <View style={styles.uploadBox}>
                   {postGambar ? (
                     <Image
@@ -1315,7 +1376,7 @@ export default function AdminScreen() {
                     <Text style={styles.inputLabel}>Harga Sewa (Rp/hari)</Text>
                     <TextInput
                       value={hargaSewa}
-                      onChangeText={setHargaSewa}
+                      onChangeText={(text) => setHargaSewa(formatRibuan(text))}
                       keyboardType="numeric"
                       style={styles.input}
                     />
@@ -1475,6 +1536,16 @@ const styles = StyleSheet.create({
     boxShadow: "0px 4px 12px rgba(17, 24, 39, 0.06)",
     elevation: 2,
   },
+  circleActionDarkBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    justifyContent: "center",
+    alignItems: "center",
+    boxShadow: "0px 6px 16px rgba(24, 24, 27, 0.22)",
+    elevation: 4,
+  },
   headerBarTitle: {
     fontSize: 17,
     fontWeight: "700",
@@ -1582,14 +1653,18 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   input: {
+    minHeight: 48,
     backgroundColor: "#F9F9FB",
     borderWidth: 1,
     borderColor: "rgba(24, 24, 27, 0.08)",
-    borderRadius: 14,
+    borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 14,
     color: "#18181B",
+  },
+  categoryCustomInput: {
+    marginTop: 10,
   },
   textArea: {
     minHeight: 86,
@@ -1601,6 +1676,89 @@ const styles = StyleSheet.create({
   },
   halfCol: {
     flex: 1,
+  },
+  chipScrollRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  priceInputWrap: {
+    minHeight: 48,
+    backgroundColor: "#F9F9FB",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  pricePrefix: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#9CA3AF",
+  },
+  pricePrefixFilled: {
+    color: "#18181B",
+  },
+  priceInputInner: {
+    flex: 1,
+    fontSize: 14,
+    color: "#18181B",
+    paddingVertical: 11,
+  },
+  stockStepperBox: {
+    minHeight: 48,
+    backgroundColor: "#F9F9FB",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    borderRadius: 16,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  stockStepperBtnMinus: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: "#E4E4E7",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stockStepperBtnDisabled: {
+    backgroundColor: "#ECEEF2",
+  },
+  stockStepperBtnPlus: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: "#18181B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stockStepperValueWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: 38,
+    flex: 1,
+  },
+  stockStepperNumberInput: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#18181B",
+    lineHeight: 18,
+    textAlign: "center",
+    minWidth: 34,
+    paddingVertical: 0,
+    paddingHorizontal: 2,
+  },
+  stockStepperUnit: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: "#71717A",
   },
   chipWrapRow: {
     flexDirection: "row",
