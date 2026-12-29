@@ -493,9 +493,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
         bukti_bayar: input.buktiBayar ?? null,
         status: "Menunggu Verifikasi",
       })
-      .select(
-        "id, user_id, alat_id, alat_nama, alat_gambar, penyewa_nama, penyewa_email, jumlah, hari, total_harga, bukti_bayar, status, created_at",
-      )
+      .select("id, user_id, status, created_at")
       .single();
 
     if (error || !data) {
@@ -505,8 +503,28 @@ export function SewaProvider({ children }: PropsWithChildren) {
       );
     }
 
-    const created = mapRowToPesanan(data as PesananRow);
-    await persistPesanan([
+    const row = data as {
+      id: number;
+      user_id: string | null;
+      status: StatusSewa;
+      created_at: string;
+    };
+    const created: PesananSewa = {
+      id: row.id,
+      userId: row.user_id,
+      alatId: input.alatId,
+      alatNama: input.alatNama,
+      alatGambar: input.alatGambar,
+      penyewaNama: input.penyewaNama,
+      penyewaEmail: input.penyewaEmail,
+      jumlah: input.jumlah,
+      hari: input.hari,
+      totalHarga: input.totalHarga,
+      buktiBayar: input.buktiBayar,
+      status: row.status,
+      createdAt: new Date(row.created_at).toLocaleString("id-ID"),
+    };
+    void persistPesanan([
       created,
       ...prevOrdersRef.current.filter((item) => item.id !== created.id),
     ]);

@@ -22,12 +22,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FloatingBottomNav from "@/components/FloatingBottomNav";
-import {
-  fetchKecamatanOptions,
-  fetchKelurahanOptions,
-  getKabupatenList,
-  type DistrictOption,
-} from "@/Data/wilayah";
 import { useAuth } from "@/contexts/AuthContexts";
 import {
   getChatPreviewText,
@@ -35,6 +29,12 @@ import {
   type ChatThread,
 } from "@/contexts/ChatContext";
 import { useSewa } from "@/contexts/SewaContext";
+import {
+  fetchKecamatanOptions,
+  fetchKelurahanOptions,
+  getKabupatenList,
+  type DistrictOption,
+} from "@/Data/wilayah";
 import { pickImageFile } from "@/lib/imagePicker";
 
 const isWeb = Platform.OS === "web";
@@ -85,6 +85,7 @@ export default function ProfilScreen() {
   const [chatInboxVisible, setChatInboxVisible] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const [avatarMenuVisible, setAvatarMenuVisible] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
 
@@ -439,7 +440,7 @@ export default function ProfilScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Ubah foto profil"
                   disabled={isUpdatingAvatar}
-                  onPress={() => void handlePickAvatar()}
+                  onPress={() => setAvatarMenuVisible(true)}
                   style={({ pressed }) => [
                     styles.avatarCircle,
                     pressed && styles.rowPressed,
@@ -462,7 +463,7 @@ export default function ProfilScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Pilih foto profil"
                   disabled={isUpdatingAvatar}
-                  onPress={() => void handlePickAvatar()}
+                  onPress={() => setAvatarMenuVisible(true)}
                   style={({ pressed }) => [
                     styles.avatarCameraBadge,
                     pressed && styles.rowPressed,
@@ -485,37 +486,6 @@ export default function ProfilScreen() {
                 />
               </View>
               <Text style={styles.emailSubtitle}>{userEmail}</Text>
-
-              <View style={styles.avatarActionRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={isUpdatingAvatar}
-                  onPress={() => void handlePickAvatar()}
-                  style={({ pressed }) => [
-                    styles.avatarActionPill,
-                    pressed && styles.rowPressed,
-                  ]}
-                >
-                  <Ionicons name="image-outline" size={14} color="#18181B" />
-                  <Text style={styles.avatarActionText}>
-                    {avatarUrl ? "Ganti Foto" : "Tambah Foto Profil"}
-                  </Text>
-                </Pressable>
-
-                {avatarUrl && (
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={isUpdatingAvatar}
-                    onPress={() => void handleRemoveAvatar()}
-                    style={({ pressed }) => [
-                      styles.avatarRemovePill,
-                      pressed && styles.rowPressed,
-                    ]}
-                  >
-                    <Text style={styles.avatarRemoveText}>Hapus</Text>
-                  </Pressable>
-                )}
-              </View>
 
               {profileFeedback && (
                 <Text style={styles.profileSuccessText}>{profileFeedback}</Text>
@@ -735,7 +705,7 @@ export default function ProfilScreen() {
                             style={({ pressed }) => [
                               styles.editSaveBtn,
                               (pressed || isSavingProfile) &&
-                                styles.actionButtonMuted,
+                              styles.actionButtonMuted,
                             ]}
                           >
                             {isSavingProfile ? (
@@ -875,7 +845,7 @@ export default function ProfilScreen() {
                             style={[
                               styles.infoItem,
                               idx === myOrders.length - 1 &&
-                                styles.infoItemLast,
+                              styles.infoItemLast,
                             ]}
                           >
                             <Text style={styles.value}>{order.alatNama}</Text>
@@ -976,7 +946,7 @@ export default function ProfilScreen() {
                       style={({ pressed }) => [
                         styles.actionButton,
                         (pressed || isLoadingLocation) &&
-                          styles.actionButtonMuted,
+                        styles.actionButtonMuted,
                       ]}
                     >
                       {isLoadingLocation ? (
@@ -1255,6 +1225,59 @@ export default function ProfilScreen() {
                   );
                 }}
               />
+            </View>
+          </View>
+        </Modal>
+
+        <Modal
+          visible={avatarMenuVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setAvatarMenuVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.avatarMenuCard}>
+              <Text style={styles.modalTitle}>Foto Profil</Text>
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setAvatarMenuVisible(false);
+                  void handlePickAvatar();
+                }}
+                style={({ pressed }) => [
+                  styles.avatarMenuBtn,
+                  pressed && styles.rowPressed,
+                ]}
+              >
+                <Ionicons name="image-outline" size={18} color="#18181B" />
+                <Text style={styles.avatarMenuBtnText}>Ganti Foto</Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                disabled={!avatarUrl}
+                onPress={() => {
+                  setAvatarMenuVisible(false);
+                  void handleRemoveAvatar();
+                }}
+                style={({ pressed }) => [
+                  styles.avatarMenuDeleteBtn,
+                  !avatarUrl && styles.actionButtonMuted,
+                  pressed && styles.rowPressed,
+                ]}
+              >
+                <Ionicons name="trash-outline" size={18} color="#DC2626" />
+                <Text style={styles.avatarMenuDeleteText}>Hapus Foto</Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setAvatarMenuVisible(false)}
+                style={styles.avatarMenuCancelBtn}
+              >
+                <Text style={styles.avatarMenuCancelText}>Batal</Text>
+              </Pressable>
             </View>
           </View>
         </Modal>
@@ -1900,5 +1923,49 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 10.5,
     fontWeight: "800",
+  },
+  avatarMenuCard: {
+    width: "100%",
+    maxWidth: 340,
+    alignSelf: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 18,
+    gap: 10,
+  },
+  avatarMenuBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 13,
+    borderRadius: 12,
+    backgroundColor: "#F4F4F5",
+  },
+  avatarMenuBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  avatarMenuDeleteBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 13,
+    borderRadius: 12,
+    backgroundColor: "#FEF2F2",
+  },
+  avatarMenuDeleteText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#DC2626",
+  },
+  avatarMenuCancelBtn: {
+    alignItems: "center",
+    paddingVertical: 10,
+  },
+  avatarMenuCancelText: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: "#71717A",
   },
 });

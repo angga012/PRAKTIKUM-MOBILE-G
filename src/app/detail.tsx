@@ -402,7 +402,7 @@ export default function DetailScreen() {
 
   async function handlePickBukti() {
     try {
-      const picked = await pickImageFile();
+      const picked = await pickImageFile({ maxDimension: 600, quality: 0.65 });
       if (!picked) return;
       setBuktiBayar(picked.uri);
       setBuktiName(picked.name);
@@ -451,7 +451,7 @@ export default function DetailScreen() {
       });
 
       if (!isApiItem) {
-        await refreshAlat();
+        void refreshAlat();
       } else {
         setApiStockOverride(Math.max(0, alat.stok - qty));
       }
