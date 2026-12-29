@@ -289,25 +289,113 @@ export function SewaProvider({ children }: PropsWithChildren) {
   }, [refreshSewa, session]);
 
   useEffect(() => {
-    const channel = supabase
-      .channel("sewa-realtime-sync")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "pesanan_sewa" },
-        () => {
+    let isCancelled = false;
+    let isRealtimeSubscribed = false;
+    let appStateCurrent = AppState.currentState;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const isForeground = () => {
+      if (appStateCurrent !== "active") return false;
+      if (
+        Platform.OS === "web" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const handlePesananPayload = (payload: {
+      eventType: string;
+      new: Record<string, unknown>;
+      old: Record<string, unknown>;
+    }) => {
+      if (!session) return;
+      if (payload.eventType === "DELETE") {
+        const deletedId = Number(payload.old?.id);
+        if (Number.isFinite(deletedId)) {
+          void persistPesanan(
+            prevOrdersRef.current.filter((item) => item.id !== deletedId),
+          );
+        } else {
           void refreshSewa();
-        },
-      )
-      .on(
+        }
+        return;
+      }
+
+      const row = payload.new as Partial<PesananRow>;
+      if (!row || typeof row.id !== "number") {
+        void refreshSewa();
+        return;
+      }
+
+      const mapped = mapRowToPesanan(row as PesananRow);
+      const next = [
+        mapped,
+        ...prevOrdersRef.current.filter((item) => item.id !== mapped.id),
+      ].sort((a, b) => b.id - a.id);
+      notifyOrderChanges(next);
+      void persistPesanan(next);
+    };
+
+    const handleQrisPayload = (payload: {
+      new: Record<string, unknown>;
+    }) => {
+      const nextQris =
+        typeof payload.new?.qris_image === "string"
+          ? payload.new.qris_image
+          : null;
+      setQrisImageState(nextQris);
+      void writeStorage(QRIS_STORAGE_KEY, nextQris);
+    };
+
+    const setupChannel = async () => {
+      if (session?.access_token) {
+        await supabase.realtime.setAuth(session.access_token);
+      }
+      if (isCancelled) return;
+
+      const channel = supabase.channel(
+        `sewa-realtime-${session?.user.id ?? "anon"}`,
+      );
+
+      if (session?.access_token) {
+        channel.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "pesanan_sewa" },
+          (payload) => {
+            handlePesananPayload(
+              payload as {
+                eventType: string;
+                new: Record<string, unknown>;
+                old: Record<string, unknown>;
+              },
+            );
+          },
+        );
+      }
+
+      channel.on(
         "postgres_changes",
         { event: "*", schema: "public", table: "pengaturan_pembayaran" },
-        () => {
-          void refreshSewa();
+        (payload) => {
+          handleQrisPayload(payload as { new: Record<string, unknown> });
         },
-      )
-      .subscribe();
+      );
+
+      activeChannel = channel.subscribe((status) => {
+        isRealtimeSubscribed = status === "SUBSCRIBED";
+        if (status === "SUBSCRIBED") {
+          void refreshSewa();
+        }
+      });
+    };
+
+    void setupChannel();
 
     const appStateSub = AppState.addEventListener("change", (state) => {
+      appStateCurrent = state;
       if (state === "active") {
         void refreshSewa();
       }
@@ -330,19 +418,38 @@ export function SewaProvider({ children }: PropsWithChildren) {
       }
     };
 
-    if (Platform.OS === "web" && typeof document !== "undefined") {
+    if (Platform.OS === "web" && typeof window !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibility);
     }
 
+    let lastFallbackSync = Date.now();
+    const fallbackTimer = setInterval(() => {
+      if (!isForeground()) return;
+      const intervalMs = isRealtimeSubscribed ? 12000 : 3000;
+      if (Date.now() - lastFallbackSync >= intervalMs) {
+        lastFallbackSync = Date.now();
+        void refreshSewa();
+      }
+    }, 3000);
+
     return () => {
-      void supabase.removeChannel(channel);
+      isCancelled = true;
+      clearInterval(fallbackTimer);
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+      }
       appStateSub.remove();
       bc?.close();
       if (Platform.OS === "web" && typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
     };
-  }, [refreshSewa]);
+  }, [
+    notifyOrderChanges,
+    persistPesanan,
+    refreshSewa,
+    session,
+  ]);
 
   async function setQrisImage(uri: string | null) {
     const { error } = await supabase.from("pengaturan_pembayaran").upsert({
@@ -401,7 +508,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
     const created = mapRowToPesanan(data as PesananRow);
     await persistPesanan([
       created,
-      ...pesananList.filter((item) => item.id !== created.id),
+      ...prevOrdersRef.current.filter((item) => item.id !== created.id),
     ]);
     broadcastSewaSync();
     return created;
@@ -426,7 +533,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
 
     const updated = mapRowToPesanan(data as PesananRow);
     await persistPesanan(
-      pesananList.map((item) => (item.id === id ? updated : item)),
+      prevOrdersRef.current.map((item) => (item.id === id ? updated : item)),
     );
     broadcastSewaSync();
   }

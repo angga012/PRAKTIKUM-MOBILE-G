@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Modal,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -35,7 +36,14 @@ const isWeb = Platform.OS === "web";
 
 type DetailTab = "detail" | "reviews" | "chat";
 
-const DURATION_OPTIONS = [1, 2, 3, 5, 7] as const;
+function showActionError(title: string, cause: unknown) {
+  const message = cause instanceof Error ? cause.message : "Terjadi kesalahan. Silakan coba lagi.";
+  if (Platform.OS === "web" && typeof window !== "undefined") {
+    window.alert(`${title}\n\n${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
+}
 
 const GALLERY_VIEWS = [
   { key: "main", label: "Utama", contentFit: "cover" as const },
@@ -152,7 +160,6 @@ export default function DetailScreen() {
 
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [activeSlide, setActiveSlide] = useState(0);
-  const [selectedDays, setSelectedDays] = useState<number>(1);
 
   useEffect(() => {
     if (
@@ -183,7 +190,7 @@ export default function DetailScreen() {
 
   const [modalVisible, setModalVisible] = useState(false);
   const [jumlahText, setJumlahText] = useState("1");
-  const [hariText, setHariText] = useState("1");
+  const [hariCount, setHariCount] = useState(1);
   const [buktiBayar, setBuktiBayar] = useState("");
   const [buktiName, setBuktiName] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -291,9 +298,8 @@ export default function DetailScreen() {
 
   const liked = isApiItem ? isApiToolLiked(alat.id) : isAlatLiked(alat.id);
   const jumlahNum = Math.max(0, Number(jumlahText) || 0);
-  const hariNum = Math.max(0, Number(hariText) || 0);
+  const hariNum = Math.max(1, hariCount);
   const totalHarga = alat.hargaSewa * jumlahNum * hariNum;
-  const estimatedHarga = alat.hargaSewa * selectedDays;
   const activeView = GALLERY_VIEWS[activeSlide] ?? GALLERY_VIEWS[0];
   const topReview = reviews[0];
 
@@ -314,7 +320,7 @@ export default function DetailScreen() {
 
   function openRentModal() {
     setJumlahText("1");
-    setHariText(String(selectedDays));
+    setHariCount(1);
     setBuktiBayar("");
     setBuktiName("");
     setFormError(null);
@@ -338,7 +344,7 @@ export default function DetailScreen() {
     setFormError(null);
 
     const qty = Number(jumlahText);
-    const days = Number(hariText);
+    const days = hariCount;
 
     if (!Number.isInteger(qty) || qty < 1) {
       setFormError("Jumlah sewa minimal 1 unit.");
@@ -415,6 +421,8 @@ export default function DetailScreen() {
       setNewReviewText("");
       setNewReviewRating(5);
       setSelectedStarFilter(null);
+    } catch (error) {
+      showActionError("Ulasan gagal dikirim", error);
     } finally {
       setIsSavingReview(false);
     }
@@ -429,6 +437,8 @@ export default function DetailScreen() {
       await replyToReview({ review, reply: trimmed });
       setReplyingReviewId(null);
       setReplyText("");
+    } catch (error) {
+      showActionError("Balasan ulasan gagal", error);
     } finally {
       setIsSavingReply(false);
     }
@@ -460,6 +470,8 @@ export default function DetailScreen() {
         });
       }
       setChatInput("");
+    } catch (error) {
+      showActionError("Pesan gagal dikirim", error);
     } finally {
       setIsSendingChat(false);
     }
@@ -674,46 +686,6 @@ export default function DetailScreen() {
                   })}
                 </View>
 
-                <View style={styles.sectionHeaderRow}>
-                  <Text style={styles.sectionLabel}>
-                    Durasi{" "}
-                    <Text style={styles.sectionLabelMuted}>
-                      {selectedDays} Hari
-                    </Text>
-                  </Text>
-                  <Text style={styles.rateHint}>
-                    Rp {alat.hargaSewa.toLocaleString("id-ID")} / hari
-                  </Text>
-                </View>
-
-                <View style={styles.durationRow}>
-                  {DURATION_OPTIONS.map((days) => {
-                    const selected = selectedDays === days;
-                    return (
-                      <Pressable
-                        key={days}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        onPress={() => setSelectedDays(days)}
-                        style={({ pressed }) => [
-                          styles.durationPill,
-                          selected && styles.durationPillSelected,
-                          pressed && styles.pressed,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.durationPillText,
-                            selected && styles.durationPillTextSelected,
-                          ]}
-                        >
-                          {days}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
                 <View style={styles.reviewsPreviewBlock}>
                   <View style={styles.reviewsHeader}>
                     <Text style={styles.sectionLabel}>Ulasan</Text>
@@ -750,6 +722,30 @@ export default function DetailScreen() {
                       <Text style={styles.reviewSnippet} numberOfLines={2}>
                         {topReview.comment}
                       </Text>
+                      {topReview.adminReply && (
+                        <View style={styles.adminReplyBox}>
+                          <View style={styles.adminReplyHeader}>
+                            <View style={styles.adminReplyBadge}>
+                              <Ionicons
+                                name="shield-checkmark"
+                                size={12}
+                                color="#18181B"
+                              />
+                              <Text style={styles.adminReplyBadgeText}>
+                                Balasan Admin
+                              </Text>
+                            </View>
+                            {topReview.adminReplyAt && (
+                              <Text style={styles.adminReplyDate}>
+                                {topReview.adminReplyAt}
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={styles.adminReplyText} numberOfLines={2}>
+                            {topReview.adminReply}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                   ) : (
                     <Text style={styles.reviewSnippet}>
@@ -1184,15 +1180,14 @@ export default function DetailScreen() {
             ]}
           >
             <Text style={styles.floatingDailyPrice} numberOfLines={1}>
-              Rp {estimatedHarga.toLocaleString("id-ID")}
-              {selectedDays === 1 ? "/hr" : `/${selectedDays} hr`}
+              Rp {alat.hargaSewa.toLocaleString("id-ID")}/hr
             </Text>
 
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
                 alat.stok > 0
-                  ? `Sewa sekarang seharga Rp ${estimatedHarga.toLocaleString("id-ID")}`
+                  ? `Sewa sekarang seharga Rp ${alat.hargaSewa.toLocaleString("id-ID")} per hari`
                   : "Stok habis"
               }
               disabled={alat.stok <= 0}
@@ -1233,26 +1228,60 @@ export default function DetailScreen() {
                   {alat.stok} unit
                 </Text>
 
-                <View style={styles.rowTwo}>
-                  <View style={styles.halfCol}>
-                    <Text style={styles.inputLabel}>Jumlah Unit</Text>
-                    <TextInput
-                      value={jumlahText}
-                      onChangeText={setJumlahText}
-                      keyboardType="numeric"
-                      placeholder="1"
-                      style={styles.input}
-                    />
+                <Text style={styles.inputLabel}>Jumlah Unit</Text>
+                <TextInput
+                  value={jumlahText}
+                  onChangeText={setJumlahText}
+                  keyboardType="numeric"
+                  placeholder="1"
+                  style={styles.input}
+                />
+
+                <View style={styles.durationStepperCard}>
+                  <View style={styles.durationStepperInfo}>
+                    <Text style={styles.durationStepperTitle}>Durasi Sewa</Text>
+                    <Text style={styles.durationStepperPrice}>
+                      Rp {alat.hargaSewa.toLocaleString("id-ID")} / hari
+                    </Text>
                   </View>
-                  <View style={styles.halfCol}>
-                    <Text style={styles.inputLabel}>Durasi (Hari)</Text>
-                    <TextInput
-                      value={hariText}
-                      onChangeText={setHariText}
-                      keyboardType="numeric"
-                      placeholder="1"
-                      style={styles.input}
-                    />
+
+                  <View style={styles.durationStepperControls}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Kurangi durasi sewa"
+                      disabled={hariCount <= 1}
+                      onPress={() =>
+                        setHariCount((prev) => Math.max(1, prev - 1))
+                      }
+                      style={({ pressed }) => [
+                        styles.stepperBtnMinus,
+                        hariCount <= 1 && styles.stepperBtnDisabled,
+                        pressed && hariCount > 1 && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name="remove"
+                        size={20}
+                        color={hariCount <= 1 ? "#9CA3AF" : "#18181B"}
+                      />
+                    </Pressable>
+
+                    <View style={styles.stepperValueWrap}>
+                      <Text style={styles.stepperValueNumber}>{hariCount}</Text>
+                      <Text style={styles.stepperValueUnit}>hari</Text>
+                    </View>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Tambah durasi sewa"
+                      onPress={() => setHariCount((prev) => prev + 1)}
+                      style={({ pressed }) => [
+                        styles.stepperBtnPlus,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons name="add" size={20} color="#FFFFFF" />
+                    </Pressable>
                   </View>
                 </View>
 
@@ -1546,11 +1575,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#6B7280",
   },
-  rateHint: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#18181B",
-  },
   thumbRow: {
     flexDirection: "row",
     gap: 10,
@@ -1580,32 +1604,6 @@ const styles = StyleSheet.create({
   },
   thumbImageZoomed: {
     transform: [{ scale: 1.15 }],
-  },
-  durationRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 8,
-    marginBottom: 22,
-  },
-  durationPill: {
-    flex: 1,
-    height: 44,
-    borderRadius: 999,
-    backgroundColor: "#F4F4F8",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  durationPillSelected: {
-    backgroundColor: "#18181B",
-  },
-  durationPillText: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#111827",
-  },
-  durationPillTextSelected: {
-    color: "#FFFFFF",
-    fontWeight: "700",
   },
   reviewsPreviewBlock: {
     borderTopWidth: 1,
@@ -2044,13 +2042,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: 10,
   },
-  rowTwo: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  halfCol: {
-    flex: 1,
-  },
   inputLabel: {
     fontSize: 12,
     fontWeight: "600",
@@ -2067,6 +2058,74 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     color: "#111827",
+  },
+  durationStepperCard: {
+    marginTop: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 20,
+    backgroundColor: "#F8F8FC",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  durationStepperInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  durationStepperTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#111827",
+  },
+  durationStepperPrice: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#4F46E5",
+    marginTop: 3,
+  },
+  durationStepperControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  stepperBtnMinus: {
+    width: 40,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: "#E4E4E7",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperBtnDisabled: {
+    backgroundColor: "#ECEEF2",
+  },
+  stepperBtnPlus: {
+    width: 40,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: "#4F46E5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperValueWrap: {
+    minWidth: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperValueNumber: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: "#111827",
+    lineHeight: 20,
+  },
+  stepperValueUnit: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: "#71717A",
   },
   totalBox: {
     marginTop: 12,

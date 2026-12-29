@@ -265,6 +265,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
   );
 
   const refreshChat = useCallback(async () => {
+    if (!session) return;
     try {
       const { data, error } = await supabase
         .from("chat_pesan")
@@ -275,20 +276,24 @@ export function ChatProvider({ children }: PropsWithChildren) {
 
       if (!error && Array.isArray(data)) {
         const remote = (data as ChatRow[]).map(mapRowToChat);
-        const merged = mergeChatById(remote, messagesRef.current);
+        // Supabase is authoritative: do not reintroduce stale or unsynced
+        // local messages into a thread shared between different devices.
+        const merged = remote;
         notifyNewMessages(merged);
         await persistMessages(merged);
         hasLoadedRemoteRef.current = true;
+      } else if (error && !isMissingTableError(error)) {
+        console.warn("Gagal memuat chat dari Supabase:", error.message);
       }
     } catch {
       // Gunakan cache lokal jika offline
     }
-  }, [notifyNewMessages, persistMessages]);
+  }, [notifyNewMessages, persistMessages, session]);
 
   useEffect(() => {
     let isMounted = true;
     void readChunkedStorage(CHAT_STORAGE_KEY).then((stored) => {
-      if (!isMounted || !stored) return;
+      if (!isMounted || hasLoadedRemoteRef.current || !stored) return;
       try {
         const parsed: unknown = JSON.parse(stored);
         if (Array.isArray(parsed)) {
@@ -306,22 +311,93 @@ export function ChatProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    hasLoadedRemoteRef.current = false;
+    if (!session) {
+      messagesRef.current = [];
+      setMessages([]);
+      return;
+    }
     void refreshChat();
-  }, [refreshChat, session?.user.id]);
+  }, [refreshChat, session]);
 
   useEffect(() => {
-    const channel = supabase
-      .channel("chat-pesan-realtime-sync")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "chat_pesan" },
-        () => {
-          void refreshChat();
-        },
-      )
-      .subscribe();
+    if (!session?.access_token) return;
+
+    let isCancelled = false;
+    let isRealtimeSubscribed = false;
+    let appStateCurrent = AppState.currentState;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const isForeground = () => {
+      if (appStateCurrent !== "active") return false;
+      if (
+        Platform.OS === "web" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const handleChatPayload = (payload: {
+      eventType: string;
+      new: Record<string, unknown>;
+      old: Record<string, unknown>;
+    }) => {
+      if (payload.eventType === "DELETE") {
+        const deletedId =
+          typeof payload.old?.id === "string" ? payload.old.id : null;
+        if (deletedId) {
+          const next = messagesRef.current.filter((m) => m.id !== deletedId);
+          void persistMessages(next);
+        }
+        return;
+      }
+
+      const row = payload.new as Partial<ChatRow>;
+      if (!row || typeof row.id !== "string") {
+        void refreshChat();
+        return;
+      }
+
+      const mapped = mapRowToChat(row as ChatRow);
+      const next = mergeChatById([mapped], messagesRef.current);
+      notifyNewMessages(next);
+      void persistMessages(next);
+    };
+
+    const setupChannel = async () => {
+      await supabase.realtime.setAuth(session.access_token);
+      if (isCancelled) return;
+
+      activeChannel = supabase
+        .channel(`chat-pesan-realtime-${session.user.id}`)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "chat_pesan" },
+          (payload) => {
+            handleChatPayload(
+              payload as {
+                eventType: string;
+                new: Record<string, unknown>;
+                old: Record<string, unknown>;
+              },
+            );
+          },
+        )
+        .subscribe((status) => {
+          isRealtimeSubscribed = status === "SUBSCRIBED";
+          if (status === "SUBSCRIBED") {
+            void refreshChat();
+          }
+        });
+    };
+
+    void setupChannel();
 
     const appStateSub = AppState.addEventListener("change", (state) => {
+      appStateCurrent = state;
       if (state === "active") {
         void refreshChat();
       }
@@ -373,8 +449,22 @@ export function ChatProvider({ children }: PropsWithChildren) {
       }
     }
 
+    let lastFallbackSync = Date.now();
+    const fallbackTimer = setInterval(() => {
+      if (!isForeground()) return;
+      const intervalMs = isRealtimeSubscribed ? 10000 : 2500;
+      if (Date.now() - lastFallbackSync >= intervalMs) {
+        lastFallbackSync = Date.now();
+        void refreshChat();
+      }
+    }, 2500);
+
     return () => {
-      void supabase.removeChannel(channel);
+      isCancelled = true;
+      clearInterval(fallbackTimer);
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+      }
       appStateSub.remove();
       bc?.close();
       if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -384,7 +474,13 @@ export function ChatProvider({ children }: PropsWithChildren) {
         }
       }
     };
-  }, [refreshChat]);
+  }, [
+    notifyNewMessages,
+    persistMessages,
+    refreshChat,
+    session?.access_token,
+    session?.user.id,
+  ]);
 
   const getThreadsForTool = useCallback(
     (targetKey: string): ChatThread[] => {
@@ -436,27 +532,39 @@ export function ChatProvider({ children }: PropsWithChildren) {
 
   const insertMessage = useCallback(
     async (msg: ChatMessage) => {
-      const next = mergeChatById([msg], messagesRef.current);
+      const { data, error } = await supabase
+        .from("chat_pesan")
+        .insert({
+          id: msg.id,
+          target_key: msg.targetKey,
+          alat_id: msg.alatId,
+          alat_nama: msg.alatNama,
+          thread_user_id: msg.threadUserId,
+          thread_user_name: msg.threadUserName,
+          thread_user_email: msg.threadUserEmail,
+          sender_role: msg.senderRole,
+          sender_name: msg.senderName,
+          message: msg.message,
+          created_at: msg.createdAtIso,
+        })
+        .select(
+          "id, target_key, alat_id, alat_nama, thread_user_id, thread_user_name, thread_user_email, sender_role, sender_name, message, created_at",
+        )
+        .single();
+
+      if (error || !data) {
+        if (isMissingTableError(error)) {
+          throw new Error("Tabel chat_pesan belum tersedia. Jalankan schema.sql di Supabase.");
+        }
+        throw new Error(
+          `Pesan tidak berhasil disimpan: ${error?.message ?? "Data tidak kembali dari server."}`,
+        );
+      }
+
+      const saved = mapRowToChat(data as ChatRow);
+      const next = mergeChatById([saved], messagesRef.current);
       await persistMessages(next);
       postChatBroadcast();
-
-      const { error } = await supabase.from("chat_pesan").insert({
-        id: msg.id,
-        target_key: msg.targetKey,
-        alat_id: msg.alatId,
-        alat_nama: msg.alatNama,
-        thread_user_id: msg.threadUserId,
-        thread_user_name: msg.threadUserName,
-        thread_user_email: msg.threadUserEmail,
-        sender_role: msg.senderRole,
-        sender_name: msg.senderName,
-        message: msg.message,
-        created_at: msg.createdAtIso,
-      });
-
-      if (error && !isMissingTableError(error)) {
-        console.warn("Gagal sinkron chat ke Supabase:", error.message);
-      }
     },
     [persistMessages],
   );

@@ -23,6 +23,7 @@ returns boolean
 language sql
 stable
 security definer
+set search_path = public
 as $$
   select exists (
     select 1
@@ -33,6 +34,10 @@ as $$
   or lower(coalesce(auth.jwt() ->> 'email', '')) = 'admin@sewaalat.com'
   or coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '') = 'admin';
 $$;
+
+-- Pastikan role Supabase dapat menjalankan fungsi yang dipakai oleh RLS.
+grant usage on schema public to anon, authenticated;
+grant execute on function public.is_admin() to anon, authenticated;
 
 -- 3. Trigger Otomatis Isi Tabel Profiles Saat User Register
 create or replace function public.handle_new_user()
@@ -270,12 +275,15 @@ alter table public.chat_pesan enable row level security;
 drop policy if exists "User melihat profil sendiri atau admin lihat semua" on public.profiles;
 create policy "User melihat profil sendiri atau admin lihat semua"
   on public.profiles for select
+  to authenticated
   using (auth.uid() = id or public.is_admin());
 
 drop policy if exists "User memperbarui profil sendiri" on public.profiles;
 create policy "User memperbarui profil sendiri"
   on public.profiles for update
-  using (auth.uid() = id or public.is_admin());
+  to authenticated
+  using (auth.uid() = id or public.is_admin())
+  with check (auth.uid() = id or public.is_admin());
 
 -- Alat
 drop policy if exists "Authenticated user dapat membaca alat" on public.alat;
@@ -297,7 +305,11 @@ drop policy if exists "User lihat pesanan sendiri dan admin lihat semua" on publ
 create policy "User lihat pesanan sendiri dan admin lihat semua"
   on public.pesanan_sewa for select
   to authenticated
-  using (auth.uid() = user_id or public.is_admin());
+  using (
+    auth.uid() = user_id
+    or public.is_admin()
+    or lower(penyewa_email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
 
 drop policy if exists "User dapat mengajukan sewa" on public.pesanan_sewa;
 create policy "User dapat mengajukan sewa"
@@ -351,12 +363,15 @@ create policy "Semua user dapat membaca ulasan"
   using (true);
 
 drop policy if exists "Hanya user yang dapat membuat ulasan" on public.ulasan;
+drop policy if exists "User dapat membuat ulasan" on public.ulasan;
 create policy "Hanya user yang dapat membuat ulasan"
   on public.ulasan for insert
   to authenticated
   with check (
-    (not public.is_admin() and (auth.uid() = user_id or user_id is null))
-    or (public.is_admin() and admin_reply is not null)
+    not public.is_admin()
+    and auth.uid() is not null
+    and auth.uid() = user_id
+    and lower(author_email) = lower(coalesce(auth.jwt() ->> 'email', ''))
   );
 
 drop policy if exists "Hanya admin yang dapat membalas ulasan" on public.ulasan;
@@ -374,12 +389,15 @@ create policy "Semua user dapat membaca pertanyaan"
   using (true);
 
 drop policy if exists "Hanya user yang dapat mengajukan pertanyaan" on public.pertanyaan;
+drop policy if exists "User dapat membuat pertanyaan" on public.pertanyaan;
 create policy "Hanya user yang dapat mengajukan pertanyaan"
   on public.pertanyaan for insert
   to authenticated
   with check (
-    (not public.is_admin() and (auth.uid() = user_id or user_id is null))
-    or (public.is_admin() and admin_answer is not null)
+    not public.is_admin()
+    and auth.uid() is not null
+    and auth.uid() = user_id
+    and lower(author_email) = lower(coalesce(auth.jwt() ->> 'email', ''))
   );
 
 drop policy if exists "Hanya admin yang dapat menjawab pertanyaan" on public.pertanyaan;
@@ -401,17 +419,47 @@ create policy "User dan admin membaca chat terkait"
   );
 
 drop policy if exists "User dan admin mengirim pesan chat" on public.chat_pesan;
+drop policy if exists "Authenticated users send chat messages" on public.chat_pesan;
 create policy "User dan admin mengirim pesan chat"
   on public.chat_pesan for insert
   to authenticated
   with check (
-    (not public.is_admin() and sender_role = 'user')
-    or (public.is_admin() and sender_role = 'admin')
+    (
+      not public.is_admin()
+      and sender_role = 'user'
+      and auth.uid() is not null
+      and auth.uid() = thread_user_id
+      and lower(thread_user_email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    )
+    or (
+      public.is_admin()
+      and sender_role = 'admin'
+      and lower(thread_user_email) <> lower(coalesce(auth.jwt() ->> 'email', ''))
+    )
   );
+
+-- Grant table privileges used by PostgREST; the policies above still scope
+-- records by user/admin, and all review changes remain updateable only by admin.
+grant usage, select on all sequences in schema public to authenticated;
+grant select on public.alat, public.pengaturan_pembayaran, public.ulasan, public.pertanyaan to anon, authenticated;
+grant select, update on public.profiles to authenticated;
+grant insert, update, delete on public.alat, public.pengaturan_pembayaran to authenticated;
+grant select, insert, update, delete on public.pesanan_sewa, public.favorit, public.notifikasi to authenticated;
+grant insert, update on public.ulasan, public.pertanyaan to authenticated;
+grant select, insert on public.chat_pesan to authenticated;
 
 -- =========================================================
 -- AKTIFKAN SUPABASE REALTIME UNTUK SINKRONISASI ANTAR DEVICE
 -- =========================================================
+alter table public.alat replica identity full;
+alter table public.pesanan_sewa replica identity full;
+alter table public.pengaturan_pembayaran replica identity full;
+alter table public.favorit replica identity full;
+alter table public.notifikasi replica identity full;
+alter table public.ulasan replica identity full;
+alter table public.pertanyaan replica identity full;
+alter table public.chat_pesan replica identity full;
+
 do $$
 begin
   if not exists (
@@ -433,6 +481,13 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'pengaturan_pembayaran'
   ) then
     alter publication supabase_realtime add table public.pengaturan_pembayaran;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'favorit'
+  ) then
+    alter publication supabase_realtime add table public.favorit;
   end if;
 
   if not exists (
@@ -465,17 +520,51 @@ begin
 end $$;
 
 -- =========================================================
--- OPSIONAL: JALANKAN SETELAH MEMBUAT USER ADMIN DI
--- Supabase Dashboard -> Authentication -> Users -> Add user
--- (Email: admin@sewaalat.com | Password: admin123)
+-- SINKRONISASI PROFIL & AKUN ADMIN (AMAN DIJALANKAN BERULANG)
 -- =========================================================
 update auth.users
 set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"role": "admin"}'::jsonb,
     raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || '{"role": "admin", "name": "Administrator", "status": "Admin"}'::jsonb
 where lower(email) = 'admin@sewaalat.com';
 
-update public.profiles
-set role = 'admin',
-    name = 'Administrator',
-    status = 'Admin'
-where lower(email) = 'admin@sewaalat.com';
+insert into public.profiles (id, email, name, status, campus, avatar_url, role)
+select
+  u.id,
+  coalesce(u.email, ''),
+  coalesce(
+    nullif(u.raw_user_meta_data ->> 'name', ''),
+    case when lower(coalesce(u.email, '')) = 'admin@sewaalat.com' then 'Administrator' else '' end
+  ),
+  coalesce(
+    nullif(u.raw_user_meta_data ->> 'status', ''),
+    case when lower(coalesce(u.email, '')) = 'admin@sewaalat.com' then 'Admin' else 'Mahasiswa' end
+  ),
+  coalesce(u.raw_user_meta_data ->> 'campus', ''),
+  u.raw_user_meta_data ->> 'avatar_url',
+  case
+    when lower(coalesce(u.email, '')) = 'admin@sewaalat.com'
+      or coalesce(u.raw_app_meta_data ->> 'role', '') = 'admin'
+    then 'admin'
+    else 'user'
+  end
+from auth.users u
+where not exists (
+  select 1
+  from public.profiles p
+  where lower(p.email) = lower(coalesce(u.email, ''))
+    and p.id <> u.id
+)
+on conflict (id) do update
+set email = excluded.email,
+    role = case
+      when lower(excluded.email) = 'admin@sewaalat.com' then 'admin'
+      else public.profiles.role
+    end,
+    name = case
+      when lower(excluded.email) = 'admin@sewaalat.com' then 'Administrator'
+      else public.profiles.name
+    end,
+    status = case
+      when lower(excluded.email) = 'admin@sewaalat.com' then 'Admin'
+      else public.profiles.status
+    end;

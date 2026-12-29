@@ -42,6 +42,8 @@
   },
   "scripts": {
     "start": "expo start",
+    "start:tunnel": "expo start --tunnel",
+    "start:localhost": "expo start --localhost",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
     "web": "expo start --web",

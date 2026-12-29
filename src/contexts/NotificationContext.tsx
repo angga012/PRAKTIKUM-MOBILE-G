@@ -304,6 +304,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     unknown
   > | null>(null);
   const [inbox, setInbox] = useState<AppNotificationItem[]>([]);
+  const inboxRef = useRef<AppNotificationItem[]>([]);
   const [activeToast, setActiveToast] = useState<AppNotificationItem | null>(
     null,
   );
@@ -313,6 +314,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     let isMounted = true;
     void readStoredInbox(storageKey).then((stored) => {
       if (isMounted) {
+        inboxRef.current = stored;
         setInbox(stored);
       }
     });
@@ -331,6 +333,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
 
   const persistInbox = useCallback(
     async (next: AppNotificationItem[]) => {
+      inboxRef.current = next;
       setInbox(next);
       await saveStoredInbox(storageKey, next);
     },
@@ -387,7 +390,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         read: false,
       };
 
-      const nextInbox = [newItem, ...inbox].slice(0, MAX_INBOX_ITEMS);
+      const nextInbox = [newItem, ...inboxRef.current].slice(0, MAX_INBOX_ITEMS);
       await persistInbox(nextInbox);
       showToastBanner(newItem);
 
@@ -406,23 +409,23 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         }
       }
     },
-    [inbox, persistInbox, showToastBanner],
+    [persistInbox, showToastBanner],
   );
 
   const markAsRead = useCallback(
     async (id: string) => {
-      const next = inbox.map((item) =>
+      const next = inboxRef.current.map((item) =>
         item.id === id ? { ...item, read: true } : item,
       );
       await persistInbox(next);
     },
-    [inbox, persistInbox],
+    [persistInbox],
   );
 
   const markAllAsRead = useCallback(async () => {
-    const next = inbox.map((item) => ({ ...item, read: true }));
+    const next = inboxRef.current.map((item) => ({ ...item, read: true }));
     await persistInbox(next);
-  }, [inbox, persistInbox]);
+  }, [persistInbox]);
 
   const clearInbox = useCallback(async () => {
     await persistInbox([]);

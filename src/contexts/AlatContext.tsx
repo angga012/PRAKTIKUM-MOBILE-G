@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type PropsWithChildren,
 } from "react";
@@ -116,14 +117,15 @@ export function AlatProvider({ children }: PropsWithChildren) {
   const [alatList, setAlatList] = useState<Alat[]>(daftarAlat);
   const [isLoadingAlat, setIsLoadingAlat] = useState(true);
   const [alatError, setAlatError] = useState<string | null>(null);
+  const alatListRef = useRef<Alat[]>(daftarAlat);
 
   const persistCache = useCallback(async (next: Alat[]) => {
+    alatListRef.current = next;
     setAlatList(next);
     await saveStoredAlat(next);
   }, []);
 
   const refreshAlat = useCallback(async () => {
-    setAlatError(null);
     try {
       const { data, error } = await supabase
         .from("alat")
@@ -132,6 +134,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
 
       if (error) throw error;
 
+      setAlatError(null);
       const mapped = ((data ?? []) as AlatRow[]).map(mapRowToAlat);
       await persistCache(mapped);
     } catch (error: unknown) {
@@ -148,6 +151,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     let isMounted = true;
     void readStoredAlat().then((stored) => {
       if (isMounted && stored && stored.length > 0) {
+        alatListRef.current = stored;
         setAlatList(stored);
       }
     });
@@ -161,18 +165,87 @@ export function AlatProvider({ children }: PropsWithChildren) {
   }, [refreshAlat, session?.user.id]);
 
   useEffect(() => {
-    const channel = supabase
-      .channel("alat-realtime-sync")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "alat" },
-        () => {
+    let isCancelled = false;
+    let isRealtimeSubscribed = false;
+    let appStateCurrent = AppState.currentState;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const isForeground = () => {
+      if (appStateCurrent !== "active") return false;
+      if (
+        Platform.OS === "web" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const handleAlatPayload = (payload: {
+      eventType: string;
+      new: Record<string, unknown>;
+      old: Record<string, unknown>;
+    }) => {
+      if (payload.eventType === "DELETE") {
+        const deletedId = Number(payload.old?.id);
+        if (Number.isFinite(deletedId)) {
+          void persistCache(
+            alatListRef.current.filter((item) => item.id !== deletedId),
+          );
+        } else {
           void refreshAlat();
-        },
-      )
-      .subscribe();
+        }
+        return;
+      }
+
+      const row = payload.new as Partial<AlatRow>;
+      if (!row || typeof row.id !== "number") {
+        void refreshAlat();
+        return;
+      }
+
+      const mapped = mapRowToAlat(row as AlatRow);
+      const next = [
+        mapped,
+        ...alatListRef.current.filter((item) => item.id !== mapped.id),
+      ].sort((a, b) => b.id - a.id);
+      void persistCache(next);
+    };
+
+    const setupChannel = async () => {
+      if (session?.access_token) {
+        await supabase.realtime.setAuth(session.access_token);
+      }
+      if (isCancelled) return;
+
+      activeChannel = supabase
+        .channel(`alat-realtime-${session?.user.id ?? "anon"}`)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "alat" },
+          (payload) => {
+            handleAlatPayload(
+              payload as {
+                eventType: string;
+                new: Record<string, unknown>;
+                old: Record<string, unknown>;
+              },
+            );
+          },
+        )
+        .subscribe((status) => {
+          isRealtimeSubscribed = status === "SUBSCRIBED";
+          if (status === "SUBSCRIBED") {
+            void refreshAlat();
+          }
+        });
+    };
+
+    void setupChannel();
 
     const appStateSub = AppState.addEventListener("change", (state) => {
+      appStateCurrent = state;
       if (state === "active") {
         void refreshAlat();
       }
@@ -199,15 +272,29 @@ export function AlatProvider({ children }: PropsWithChildren) {
       document.addEventListener("visibilitychange", handleVisibility);
     }
 
+    let lastFallbackSync = Date.now();
+    const fallbackTimer = setInterval(() => {
+      if (!isForeground()) return;
+      const intervalMs = isRealtimeSubscribed ? 12000 : 3500;
+      if (Date.now() - lastFallbackSync >= intervalMs) {
+        lastFallbackSync = Date.now();
+        void refreshAlat();
+      }
+    }, 3500);
+
     return () => {
-      void supabase.removeChannel(channel);
+      isCancelled = true;
+      clearInterval(fallbackTimer);
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+      }
       appStateSub.remove();
       bc?.close();
       if (Platform.OS === "web" && typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
     };
-  }, [refreshAlat]);
+  }, [persistCache, refreshAlat, session?.access_token, session?.user.id]);
 
   async function addAlat(input: AlatInput) {
     const { data, error } = await supabase
@@ -233,7 +320,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     const created = mapRowToAlat(data as AlatRow);
     await persistCache([
       created,
-      ...alatList.filter((item) => item.id !== created.id),
+      ...alatListRef.current.filter((item) => item.id !== created.id),
     ]);
     broadcastAlatSync();
   }
@@ -262,7 +349,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
 
     const updated = mapRowToAlat(data as AlatRow);
     await persistCache(
-      alatList.map((item) => (item.id === id ? updated : item)),
+      alatListRef.current.map((item) => (item.id === id ? updated : item)),
     );
     broadcastAlatSync();
   }
@@ -277,7 +364,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
       );
     }
 
-    await persistCache(alatList.filter((item) => item.id !== id));
+    await persistCache(alatListRef.current.filter((item) => item.id !== id));
     broadcastAlatSync();
   }
 

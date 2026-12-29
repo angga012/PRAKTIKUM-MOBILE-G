@@ -87,9 +87,12 @@ export default function FloatingBottomNav({
   const { pesananList } = useSewa();
   const { totalLikedCount } = useFavorites();
 
-  const userEmail = session?.user.email ?? "-";
+  const userEmail = (session?.user.email ?? "-").toLowerCase();
+  const userId = session?.user.id;
   const myOrdersCount = pesananList.filter(
-    (order) => order.penyewaEmail === userEmail,
+    (order) =>
+      (userId && order.userId === userId) ||
+      order.penyewaEmail.toLowerCase() === userEmail,
   ).length;
   const pendingOrdersCount = pesananList.filter(
     (order) => order.status === "Menunggu Verifikasi",

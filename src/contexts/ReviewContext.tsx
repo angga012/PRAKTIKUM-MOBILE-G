@@ -265,22 +265,6 @@ async function writeChunkedStorage(key: string, value: string): Promise<void> {
   }
 }
 
-function mergeById<T extends { id: string; createdAtIso: string }>(
-  remote: T[],
-  local: T[],
-): T[] {
-  const map = new Map<string, T>();
-  for (const item of local) {
-    map.set(item.id, item);
-  }
-  for (const item of remote) {
-    map.set(item.id, item);
-  }
-  return Array.from(map.values()).sort((a, b) =>
-    b.createdAtIso.localeCompare(a.createdAtIso),
-  );
-}
-
 function postBroadcastSync(kind: "reviews" | "questions"): void {
   if (Platform.OS !== "web" || typeof BroadcastChannel === "undefined") return;
   try {
@@ -429,7 +413,9 @@ export function ReviewProvider({ children }: PropsWithChildren) {
 
       if (!revRes.error && Array.isArray(revRes.data)) {
         const remoteReviews = (revRes.data as UlasanRow[]).map(mapRowToReview);
-        const merged = mergeById(remoteReviews, reviewsRef.current);
+        // Server data is authoritative so stale local replies cannot replace
+        // or resurrect review rows that no longer exist in Supabase.
+        const merged = remoteReviews;
         notifyRealtimeReviewChanges(merged);
         await persistReviews(merged);
       }
@@ -438,7 +424,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         const remoteQuestions = (qRes.data as PertanyaanRow[]).map(
           mapRowToQuestion,
         );
-        const merged = mergeById(remoteQuestions, questionsRef.current);
+        const merged = remoteQuestions;
         notifyRealtimeQuestionChanges(merged);
         await persistQuestions(merged);
       }
@@ -462,7 +448,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
       readChunkedStorage(REVIEWS_STORAGE_KEY),
       readChunkedStorage(QUESTIONS_STORAGE_KEY),
     ]).then(([storedRev, storedQ]) => {
-      if (!isMounted) return;
+      if (!isMounted || hasLoadedRemoteRef.current) return;
       if (storedRev) {
         try {
           const parsed: unknown = JSON.parse(storedRev);
@@ -495,29 +481,135 @@ export function ReviewProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    hasLoadedRemoteRef.current = false;
     void refreshReviews();
   }, [refreshReviews, session?.user.id]);
 
   useEffect(() => {
-    const channel = supabase
-      .channel("reviews-questions-realtime-sync")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "ulasan" },
-        () => {
-          void refreshReviews();
-        },
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "pertanyaan" },
-        () => {
-          void refreshReviews();
-        },
-      )
-      .subscribe();
+    let isCancelled = false;
+    let isRealtimeSubscribed = false;
+    let appStateCurrent = AppState.currentState;
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const isForeground = () => {
+      if (appStateCurrent !== "active") return false;
+      if (
+        Platform.OS === "web" &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const handleReviewPayload = (payload: {
+      eventType: string;
+      new: Record<string, unknown>;
+      old: Record<string, unknown>;
+    }) => {
+      if (payload.eventType === "DELETE") {
+        const deletedId =
+          typeof payload.old?.id === "string" ? payload.old.id : null;
+        if (deletedId) {
+          const next = reviewsRef.current.filter((r) => r.id !== deletedId);
+          void persistReviews(next);
+        }
+        return;
+      }
+
+      const row = payload.new as Partial<UlasanRow>;
+      if (!row || typeof row.id !== "string") {
+        void refreshReviews();
+        return;
+      }
+
+      const mapped = mapRowToReview(row as UlasanRow);
+      const next = [
+        mapped,
+        ...reviewsRef.current.filter((r) => r.id !== mapped.id),
+      ].sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+      notifyRealtimeReviewChanges(next);
+      void persistReviews(next);
+    };
+
+    const handleQuestionPayload = (payload: {
+      eventType: string;
+      new: Record<string, unknown>;
+      old: Record<string, unknown>;
+    }) => {
+      if (payload.eventType === "DELETE") {
+        const deletedId =
+          typeof payload.old?.id === "string" ? payload.old.id : null;
+        if (deletedId) {
+          const next = questionsRef.current.filter((q) => q.id !== deletedId);
+          void persistQuestions(next);
+        }
+        return;
+      }
+
+      const row = payload.new as Partial<PertanyaanRow>;
+      if (!row || typeof row.id !== "string") {
+        void refreshReviews();
+        return;
+      }
+
+      const mapped = mapRowToQuestion(row as PertanyaanRow);
+      const next = [
+        mapped,
+        ...questionsRef.current.filter((q) => q.id !== mapped.id),
+      ].sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+      notifyRealtimeQuestionChanges(next);
+      void persistQuestions(next);
+    };
+
+    const setupChannel = async () => {
+      if (session?.access_token) {
+        await supabase.realtime.setAuth(session.access_token);
+      }
+      if (isCancelled) return;
+
+      const channelName = `reviews-questions-realtime-${session?.user.id ?? "anon"}`;
+      activeChannel = supabase
+        .channel(channelName)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "ulasan" },
+          (payload) => {
+            handleReviewPayload(
+              payload as {
+                eventType: string;
+                new: Record<string, unknown>;
+                old: Record<string, unknown>;
+              },
+            );
+          },
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "pertanyaan" },
+          (payload) => {
+            handleQuestionPayload(
+              payload as {
+                eventType: string;
+                new: Record<string, unknown>;
+                old: Record<string, unknown>;
+              },
+            );
+          },
+        )
+        .subscribe((status) => {
+          isRealtimeSubscribed = status === "SUBSCRIBED";
+          if (status === "SUBSCRIBED") {
+            void refreshReviews();
+          }
+        });
+    };
+
+    void setupChannel();
 
     const appStateSub = AppState.addEventListener("change", (state) => {
+      appStateCurrent = state;
       if (state === "active") {
         void refreshReviews();
       }
@@ -587,8 +679,22 @@ export function ReviewProvider({ children }: PropsWithChildren) {
       }
     }
 
+    let lastFallbackSync = Date.now();
+    const fallbackTimer = setInterval(() => {
+      if (!isForeground()) return;
+      const intervalMs = isRealtimeSubscribed ? 12000 : 3500;
+      if (Date.now() - lastFallbackSync >= intervalMs) {
+        lastFallbackSync = Date.now();
+        void refreshReviews();
+      }
+    }, 3500);
+
     return () => {
-      void supabase.removeChannel(channel);
+      isCancelled = true;
+      clearInterval(fallbackTimer);
+      if (activeChannel) {
+        void supabase.removeChannel(activeChannel);
+      }
       appStateSub.remove();
       bc?.close();
       if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -598,7 +704,15 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         }
       }
     };
-  }, [refreshReviews]);
+  }, [
+    notifyRealtimeQuestionChanges,
+    notifyRealtimeReviewChanges,
+    persistQuestions,
+    persistReviews,
+    refreshReviews,
+    session?.access_token,
+    session?.user.id,
+  ]);
 
   const getReviewsForTool = useCallback(
     (targetKey: string, _alatId: number, _alatNama: string): ReviewItem[] => {
@@ -684,44 +798,42 @@ export function ReviewProvider({ children }: PropsWithChildren) {
           ? session.user.id
           : null;
 
-      const newReview: ReviewItem = {
-        id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        targetKey: input.targetKey,
-        alatId: input.alatId,
-        alatNama: input.alatNama,
-        userId,
-        author: authorName,
-        authorEmail,
-        rating: Math.min(5, Math.max(1, Math.round(input.rating))),
-        comment: cleanComment,
-        date: formatDateLabel(nowIso),
-        createdAtIso: nowIso,
-      };
+      const reviewId = `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const { data, error } = await supabase
+        .from("ulasan")
+        .insert({
+          id: reviewId,
+          target_key: input.targetKey,
+          alat_id: input.alatId,
+          alat_nama: input.alatNama,
+          user_id: userId,
+          author_name: authorName,
+          author_email: authorEmail,
+          rating: Math.min(5, Math.max(1, Math.round(input.rating))),
+          comment: cleanComment,
+          created_at: nowIso,
+        })
+        .select(
+          "id, target_key, alat_id, alat_nama, user_id, author_name, author_email, rating, comment, admin_reply, admin_reply_at, created_at",
+        )
+        .single();
 
+      if (error || !data) {
+        if (isMissingTableError(error)) {
+          throw new Error("Tabel ulasan belum tersedia. Jalankan schema.sql di Supabase.");
+        }
+        throw new Error(
+          `Ulasan tidak berhasil disimpan: ${error?.message ?? "Data tidak kembali dari server."}`,
+        );
+      }
+
+      const savedReview = mapRowToReview(data as UlasanRow);
       const nextList = [
-        newReview,
-        ...reviewsRef.current.filter((r) => r.id !== newReview.id),
+        savedReview,
+        ...reviewsRef.current.filter((r) => r.id !== savedReview.id),
       ];
       await persistReviews(nextList);
       postBroadcastSync("reviews");
-
-      const { error } = await supabase.from("ulasan").insert({
-        id: newReview.id,
-        target_key: newReview.targetKey,
-        alat_id: newReview.alatId,
-        alat_nama: newReview.alatNama,
-        user_id: newReview.userId,
-        author_name: newReview.author,
-        author_email: newReview.authorEmail,
-        rating: newReview.rating,
-        comment: newReview.comment,
-        created_at: nowIso,
-      });
-
-      if (error && !isMissingTableError(error)) {
-        // Tetap pertahankan cache lokal agar tidak hilang saat refresh
-        console.warn("Gagal sinkron ulasan ke Supabase:", error.message);
-      }
     },
     [isAdmin, persistReviews, session],
   );
@@ -738,40 +850,39 @@ export function ReviewProvider({ children }: PropsWithChildren) {
       }
 
       const nowIso = new Date().toISOString();
-      const updatedReview: ReviewItem = {
-        ...review,
-        adminReply: cleanReply,
-        adminReplyAt: formatDateLabel(nowIso),
-      };
 
-      const exists = reviewsRef.current.some((r) => r.id === review.id);
+      // Update the existing row, rather than upsert (which also needs INSERT
+      // permission and can fail under admin-only UPDATE RLS).
+      const { data, error } = await supabase
+        .from("ulasan")
+        .update({ admin_reply: cleanReply, admin_reply_at: nowIso })
+        .eq("id", review.id)
+        .select(
+          "id, target_key, alat_id, alat_nama, user_id, author_name, author_email, rating, comment, admin_reply, admin_reply_at, created_at",
+        )
+        .maybeSingle();
+
+      if (error) {
+        if (isMissingTableError(error)) {
+          throw new Error("Tabel ulasan belum tersedia. Jalankan schema.sql di Supabase.");
+        }
+        throw new Error(`Balasan tidak berhasil disimpan: ${error.message}`);
+      }
+
+      if (!data) {
+        throw new Error("Ulasan tidak ditemukan atau akun ini tidak diizinkan membalasnya.");
+      }
+
+      const updatedReview = mapRowToReview(data as UlasanRow);
+      const exists = reviewsRef.current.some((r) => r.id === updatedReview.id);
       const nextList = exists
         ? reviewsRef.current.map((r) =>
-            r.id === review.id ? updatedReview : r,
+            r.id === updatedReview.id ? updatedReview : r,
           )
         : [updatedReview, ...reviewsRef.current];
 
       await persistReviews(nextList);
       postBroadcastSync("reviews");
-
-      const { error } = await supabase.from("ulasan").upsert({
-        id: updatedReview.id,
-        target_key: updatedReview.targetKey,
-        alat_id: updatedReview.alatId,
-        alat_nama: updatedReview.alatNama,
-        user_id: updatedReview.userId,
-        author_name: updatedReview.author,
-        author_email: updatedReview.authorEmail,
-        rating: updatedReview.rating,
-        comment: updatedReview.comment,
-        admin_reply: cleanReply,
-        admin_reply_at: nowIso,
-        created_at: updatedReview.createdAtIso,
-      });
-
-      if (error && !isMissingTableError(error)) {
-        console.warn("Gagal sinkron balasan ulasan ke Supabase:", error.message);
-      }
     },
     [isAdmin, persistReviews],
   );
