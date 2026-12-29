@@ -1,5 +1,6 @@
 import * as DocumentPicker from "expo-document-picker";
 import type * as ImagePickerType from "expo-image-picker";
+import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
 
 export type PickedImage = {
@@ -126,13 +127,16 @@ function buildPickedImage(
 
 function loadImagePickerModule(): typeof ImagePickerType | null {
   try {
+    if (!requireOptionalNativeModule("ExponentImagePicker")) {
+      return null;
+    }
     // Dimuat secara lazy agar APK lama tanpa native module expo-image-picker tidak crash saat startup.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require("expo-image-picker") as typeof ImagePickerType;
   } catch (error: unknown) {
     const message = getErrorMessage(error);
     console.warn(
-      `[imagePicker] Modul native expo-image-picker belum tersedia (${message}). Jalankan rebuild Android dev/preview build agar Photo Picker aktif. ${LOGCAT_HINT}`,
+      `[imagePicker] Modul native expo-image-picker belum tersedia (${message}). Beralih ke DocumentPicker. ${LOGCAT_HINT}`,
     );
     return null;
   }

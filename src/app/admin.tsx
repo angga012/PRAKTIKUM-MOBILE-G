@@ -634,7 +634,7 @@ export default function AdminScreen() {
                         style={({ pressed }) => [
                           styles.stockStepperBtnMinus,
                           (!Number.isFinite(parsedPostStok) || parsedPostStok <= 1) &&
-                            styles.stockStepperBtnDisabled,
+                          styles.stockStepperBtnDisabled,
                           pressed && parsedPostStok > 1 && styles.pressed,
                         ]}
                       >
@@ -1134,7 +1134,7 @@ export default function AdminScreen() {
                       statusFilter === "Semua"
                         ? pesananList.length
                         : pesananList.filter((o) => o.status === statusFilter)
-                            .length;
+                          .length;
                     return (
                       <Pressable
                         key={statusFilter}
