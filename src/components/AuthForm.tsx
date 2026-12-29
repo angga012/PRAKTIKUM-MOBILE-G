@@ -15,12 +15,14 @@ import {
 import { Link, router } from "expo-router";
 
 import { useAuth } from "@/contexts/AuthContexts";
+import { useResponsive } from "@/hooks/use-responsive";
 
 type AuthFormProps = {
   mode: "signIn" | "signUp";
 };
 
 export default function AuthForm({ mode }: AuthFormProps) {
+  const { isCompact } = useResponsive();
   const isSignUp = mode === "signUp";
   const { action, clearError, error, signIn, signUp } = useAuth();
   const [nama, setNama] = useState("");
@@ -100,11 +102,14 @@ export default function AuthForm({ mode }: AuthFormProps) {
     >
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isCompact && { padding: 14 },
+        ]}
       >
-        <View style={styles.card}>
+        <View style={[styles.card, isCompact && { padding: 18, borderRadius: 18 }]}>
           <Text style={styles.eyebrow}>SEWA ALAT BANGUNAN</Text>
-          <Text style={styles.title}>
+          <Text style={[styles.title, isCompact && { fontSize: 24 }]}>
             {isSignUp ? "Buat akun" : "Selamat datang"}
           </Text>
           <Text style={styles.subtitle}>

@@ -1,6 +1,4 @@
-import { Platform, StyleSheet } from "react-native";
-
-const isWeb = Platform.OS === "web";
+import { StyleSheet } from "react-native";
 
 export const styles = StyleSheet.create({
   outerContainer: {
@@ -12,7 +10,7 @@ export const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: isWeb ? 1600 : 900,
+    maxWidth: 1600,
     backgroundColor: "#F7F5F4",
     alignSelf: "center",
     overflow: "hidden",
@@ -20,9 +18,9 @@ export const styles = StyleSheet.create({
 
   content: {
     width: "100%",
-    maxWidth: isWeb ? 1450 : 900,
+    maxWidth: 1450,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 32 : 16,
+    paddingHorizontal: 16,
     paddingBottom: 112,
   },
 
@@ -42,10 +40,10 @@ export const styles = StyleSheet.create({
   },
 
   welcome: {
-    fontSize: isWeb ? 22 : 18,
+    fontSize: 18,
     fontWeight: "700",
     color: "#18181B",
-    lineHeight: isWeb ? 28 : 23,
+    lineHeight: 23,
   },
 
   summaryRow: {
@@ -60,7 +58,7 @@ export const styles = StyleSheet.create({
     minWidth: 0,
     backgroundColor: "#FFFFFF",
     borderRadius: 18,
-    padding: isWeb ? 16 : 12,
+    padding: 12,
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
@@ -69,19 +67,19 @@ export const styles = StyleSheet.create({
   },
 
   summaryIcon: {
-    width: isWeb ? 42 : 38,
-    height: isWeb ? 42 : 38,
+    width: 38,
+    height: 38,
     borderRadius: 12,
     backgroundColor: "#F4F4F5",
     justifyContent: "center",
     alignItems: "center",
-    marginRight: isWeb ? 12 : 10,
+    marginRight: 10,
     borderWidth: 1,
     borderColor: "#E4E4E7",
   },
 
   summaryNumber: {
-    fontSize: isWeb ? 16 : 14,
+    fontSize: 14,
     fontWeight: "800",
     color: "#18181B",
   },
@@ -101,7 +99,7 @@ export const styles = StyleSheet.create({
   },
 
   sectionTitle: {
-    fontSize: isWeb ? 22 : 19,
+    fontSize: 19,
     fontWeight: "800",
     color: "#18181B",
     letterSpacing: -0.3,
@@ -123,12 +121,12 @@ export const styles = StyleSheet.create({
   alatGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
+    justifyContent: "flex-start",
+    columnGap: 12,
     rowGap: 14,
   },
 
   alatItem: {
-    width: "48.5%",
     marginBottom: 2,
   },
 
@@ -136,15 +134,15 @@ export const styles = StyleSheet.create({
     position: "absolute",
     bottom: 0,
     width: "100%",
-    maxWidth: isWeb ? 1600 : 900,
+    maxWidth: 1600,
     minHeight: 70,
     backgroundColor: "rgba(255, 255, 255, 0.96)",
     borderTopWidth: 1,
     borderTopColor: "rgba(24, 24, 27, 0.08)",
     flexDirection: "row",
-    justifyContent: "center",
+    justifyContent: "space-evenly",
     alignItems: "center",
-    gap: isWeb ? 120 : 28,
+    gap: 12,
     alignSelf: "center",
     boxShadow: "0px -4px 18px rgba(24, 24, 27, 0.05)",
   },

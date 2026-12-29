@@ -37,8 +37,7 @@ import {
   type DistrictOption,
 } from "@/Data/wilayah";
 import { pickImageFile } from "@/lib/imagePicker";
-
-const isWeb = Platform.OS === "web";
+import { useResponsive } from "@/hooks/use-responsive";
 
 type SectionKey = "pribadi" | "riwayat" | "perangkat" | "pengumuman";
 type RegionLevel = "kabupaten" | "kecamatan" | "kelurahan";
@@ -52,6 +51,8 @@ function getInitials(name: string): string {
 
 export default function ProfilScreen() {
   const insets = useSafeAreaInsets();
+  const { isMobile, paddingX, getTopPadding, getBottomPadding } =
+    useResponsive();
   const { section } = useLocalSearchParams<{ section?: string }>();
   const {
     action,
@@ -343,8 +344,8 @@ export default function ProfilScreen() {
     await signOut();
   }
 
-  const topPadding = isWeb ? 34 : Math.max(insets.top + 18, 28);
-  const bottomPadding = isWeb ? 116 : Math.max(insets.bottom + 104, 114);
+  const topPadding = getTopPadding(insets.top, 34, 24);
+  const bottomPadding = getBottomPadding(insets.bottom, 116, 114);
 
   return (
     <View style={styles.outerContainer}>
@@ -361,7 +362,7 @@ export default function ProfilScreen() {
             { paddingTop: topPadding, paddingBottom: bottomPadding },
           ]}
         >
-          <View style={styles.content}>
+          <View style={[styles.content, { paddingHorizontal: paddingX }]}>
             {isAdmin && (
               <View style={styles.topActionRow}>
                 <Pressable
@@ -436,7 +437,9 @@ export default function ProfilScreen() {
               </View>
 
               <View style={styles.nameRow}>
-                <Text style={styles.name}>{userName}</Text>
+                <Text style={[styles.name, !isMobile && { fontSize: 23 }]}>
+              {userName}
+            </Text>
                 <MaterialCommunityIcons
                   name="check-decagram"
                   size={20}
@@ -1266,7 +1269,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: isWeb ? 1600 : 900,
+    maxWidth: 1600,
     backgroundColor: "#F9F9FB",
     overflow: "hidden",
   },
@@ -1277,7 +1280,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 680,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 32 : 18,
+    paddingHorizontal: 18,
   },
   topActionRow: {
     flexDirection: "row",
@@ -1368,7 +1371,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   name: {
-    fontSize: isWeb ? 23 : 21,
+    fontSize: 21,
     fontWeight: "700",
     color: "#18181B",
     textAlign: "center",

@@ -25,6 +25,7 @@ import {
   type StatusSewa,
 } from "@/contexts/SewaContext";
 import { pickImageFile } from "@/lib/imagePicker";
+import { useResponsive } from "@/hooks/use-responsive";
 import type { Alat } from "@/Types/alat";
 
 const isWeb = Platform.OS === "web";
@@ -66,6 +67,7 @@ function getStatusBadgeColors(status: StatusSewa): {
 
 export default function AdminScreen() {
   const insets = useSafeAreaInsets();
+  const { paddingX, getTopPadding, getBottomPadding } = useResponsive();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { isAdmin } = useAuth();
   const {
@@ -509,8 +511,8 @@ export default function AdminScreen() {
   }
 
   const isKonfirmasiView = activeTab === "pesanan";
-  const headerTopPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
-  const bottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
+  const headerTopPadding = getTopPadding(insets.top, 18, 16);
+  const bottomPadding = getBottomPadding(insets.bottom, 110, 108);
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -524,7 +526,12 @@ export default function AdminScreen() {
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
       <View style={styles.container}>
-        <View style={[styles.headerBar, { paddingTop: headerTopPadding }]}>
+        <View
+          style={[
+            styles.headerBar,
+            { paddingTop: headerTopPadding, paddingHorizontal: paddingX },
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Kembali"
@@ -557,7 +564,7 @@ export default function AdminScreen() {
         >
           <View pointerEvents="none" style={styles.topBackdrop} />
 
-          <View style={styles.content}>
+          <View style={[styles.content, { paddingHorizontal: paddingX }]}>
             {feedback && (
               <View style={styles.feedbackBox}>
                 <Ionicons
@@ -1575,7 +1582,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: isWeb ? 1600 : 900,
+    maxWidth: 1600,
     backgroundColor: "#F7F5F4",
     alignSelf: "center",
     overflow: "hidden",
@@ -1594,9 +1601,9 @@ const styles = StyleSheet.create({
   },
   content: {
     width: "100%",
-    maxWidth: isWeb ? 1450 : 900,
+    maxWidth: 1450,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 32 : 16,
+    paddingHorizontal: 16,
     gap: 14,
   },
   headerBar: {

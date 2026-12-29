@@ -27,11 +27,11 @@ import {
   formatDueCountdownLabel,
   resolveNotificationRoute,
 } from "@/lib/notifications";
-
-const isWeb = Platform.OS === "web";
+import { useResponsive } from "@/hooks/use-responsive";
 
 export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
+  const { paddingX, getTopPadding } = useResponsive();
   const { isAdmin, session } = useAuth();
   const { alatList, refreshAlat } = useAlat();
   const { isAlatLiked } = useFavorites();
@@ -111,13 +111,18 @@ export default function NotificationsScreen() {
     }
   };
 
-  const topPadding = isWeb ? 18 : Math.max(insets.top + 6, 16);
+  const topPadding = getTopPadding(insets.top, 18, 16);
 
   return (
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: topPadding }]}>
+        <View
+          style={[
+            styles.header,
+            { paddingTop: topPadding, paddingHorizontal: paddingX },
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Kembali"
@@ -135,7 +140,7 @@ export default function NotificationsScreen() {
           <View style={styles.headerSpacer} />
         </View>
 
-        <View style={styles.tabWrap}>
+        <View style={[styles.tabWrap, { marginHorizontal: paddingX }]}>
           <Pressable
             onPress={() => setActiveTab("inbox")}
             style={[styles.tabBtn, activeTab === "inbox" && styles.tabBtnActive]}
@@ -169,7 +174,7 @@ export default function NotificationsScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
           >
-            <View style={styles.listContent}>
+            <View style={[styles.listContent, { paddingHorizontal: paddingX }]}>
               {!isAdmin && (
                 <View style={styles.pushCard}>
                   <View style={styles.featureHeaderRow}>
@@ -609,7 +614,7 @@ export default function NotificationsScreen() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
           >
-            <View style={styles.listContent}>
+            <View style={[styles.listContent, { paddingHorizontal: paddingX }]}>
               <View style={styles.listTopBar}>
                 <Text style={styles.listTopCount}>
                   {unreadCount > 0
@@ -710,11 +715,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: isWeb ? 1600 : 900,
+    maxWidth: 1600,
     backgroundColor: "#F8F8FA",
   },
   header: {
-    paddingHorizontal: isWeb ? 32 : 16,
+    paddingHorizontal: 16,
     paddingBottom: 10,
     flexDirection: "row",
     alignItems: "center",
@@ -818,7 +823,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 32 : 16,
+    paddingHorizontal: 16,
     paddingTop: 10,
   },
   listTopBar: {
@@ -921,7 +926,7 @@ const styles = StyleSheet.create({
   },
   tabWrap: {
     flexDirection: "row",
-    marginHorizontal: isWeb ? 32 : 16,
+    marginHorizontal: 16,
     marginBottom: 12,
     padding: 4,
     borderRadius: 12,

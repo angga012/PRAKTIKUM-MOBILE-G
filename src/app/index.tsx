@@ -12,7 +12,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,6 +23,7 @@ import { useFavorites } from "../contexts/FavoritesContext";
 import { useNotifications } from "../contexts/NotificationContext";
 import { getToolTargetKey, useReviews } from "../contexts/ReviewContext";
 import { getApiTools, mapApiToolToAlat } from "../Data/api";
+import { useResponsive } from "../hooks/use-responsive";
 import { styles } from "../Styles/styles";
 import type { ApiTool } from "../Types/api";
 
@@ -81,10 +81,18 @@ export default function HomeScreen() {
   const userName = profile.name || (isAdmin ? "Admin" : "Pengguna");
   const avatarUrl = profile.avatarUrl;
 
-  const { width } = useWindowDimensions();
+  const {
+    isCompact,
+    isMobile,
+    isDesktop,
+    paddingX,
+    gridGap,
+    getCardWidth,
+    getTopPadding,
+    getBottomPadding,
+  } = useResponsive();
   const isWeb = Platform.OS === "web";
-  const mobileCardWidth = Math.max(140, (width - 32 - 12) / 2);
-  const itemWidth = !isWeb ? mobileCardWidth : "48.5%";
+  const itemWidth = getCardWidth(1450);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Semua");
@@ -275,8 +283,12 @@ export default function HomeScreen() {
     setOnlyAvailable(false);
   };
 
-  const topContentPadding = isWeb ? 28 : Math.max(insets.top + 12, 24);
-  const scrollBottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
+  const topContentPadding = getTopPadding(insets.top, isWeb ? 28 : 24, 20);
+  const scrollBottomPadding = getBottomPadding(
+    insets.bottom,
+    isWeb ? 110 : 108,
+    108,
+  );
 
   return (
     <View style={styles.outerContainer}>
@@ -287,6 +299,7 @@ export default function HomeScreen() {
           contentContainerStyle={[
             styles.content,
             {
+              paddingHorizontal: paddingX,
               paddingTop: topContentPadding,
               paddingBottom: scrollBottomPadding,
             },
@@ -317,7 +330,10 @@ export default function HomeScreen() {
 
               <View style={homeStyles.greetingWrap}>
                 <Text style={styles.greeting}>{getTimeGreeting()}</Text>
-                <Text numberOfLines={1} style={styles.welcome}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.welcome, isDesktop && { fontSize: 22, lineHeight: 28 }]}
+                >
                   {userName}
                 </Text>
               </View>
@@ -349,8 +365,8 @@ export default function HomeScreen() {
             </View>
           </View>
 
-          <View style={homeStyles.heroCard}>
-            <Text style={homeStyles.heroTitle}>
+          <View style={[homeStyles.heroCard, isMobile && { padding: isCompact ? 16 : 18, borderRadius: 22 }]}>
+            <Text style={[homeStyles.heroTitle, isCompact && { fontSize: 20 }, isMobile && !isCompact && { fontSize: 22 }]}>
               {isAdmin ? "Panel Kelola Alat" : "Temukan Alat Terbaikmu"}
             </Text>
 
@@ -504,7 +520,12 @@ export default function HomeScreen() {
               )
             ) : (
               <>
-                <View style={styles.alatGrid}>
+                <View
+                  style={[
+                    styles.alatGrid,
+                    { columnGap: gridGap, rowGap: gridGap },
+                  ]}
+                >
                   {filteredAlat.map((alat) => (
                     <View
                       key={`alat-${alat.id}`}

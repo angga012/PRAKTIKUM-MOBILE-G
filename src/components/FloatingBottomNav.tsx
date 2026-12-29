@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useFavorites } from "@/contexts/FavoritesContext";
 import { useSewa } from "@/contexts/SewaContext";
+import { useResponsive } from "@/hooks/use-responsive";
 
 export type BottomTabKey =
   | "beranda"
@@ -91,7 +92,7 @@ export default function FloatingBottomNav({
   activeTab,
 }: FloatingBottomNavProps) {
   const insets = useSafeAreaInsets();
-  const isWeb = Platform.OS === "web";
+  const { isCompact, isMobile } = useResponsive();
   const { isAdmin, session } = useAuth();
   const { pesananList } = useSewa();
   const { totalLikedCount } = useFavorites();
@@ -110,7 +111,9 @@ export default function FloatingBottomNav({
   const visibleTabs = TABS.filter(
     (tab) => (!tab.adminOnly || isAdmin) && (!tab.userOnly || !isAdmin),
   );
-  const bottomOffset = isWeb ? 18 : Math.max(insets.bottom + 10, 14);
+  const bottomOffset =
+    Platform.OS === "web" && !isMobile ? 18 : Math.max(insets.bottom + 10, 14);
+  const sideInset = isCompact ? 10 : 16;
 
   const handleNavigate = (tab: TabConfig) => {
     if (tab.key === activeTab) return;
@@ -120,12 +123,16 @@ export default function FloatingBottomNav({
   return (
     <View
       pointerEvents="box-none"
-      style={[navStyles.wrapper, { bottom: bottomOffset }]}
+      style={[
+        navStyles.wrapper,
+        { bottom: bottomOffset, left: sideInset, right: sideInset },
+      ]}
     >
       <View
         style={[
           navStyles.pillContainer,
           isAdmin && navStyles.pillContainerAdmin,
+          isCompact && navStyles.pillContainerCompact,
         ]}
       >
         {visibleTabs.map((tab) => {
@@ -149,8 +156,10 @@ export default function FloatingBottomNav({
               style={({ pressed }) => [
                 navStyles.tabItem,
                 isAdmin && navStyles.tabItemCompact,
+                isCompact && navStyles.tabItemVeryCompact,
                 isActive && navStyles.tabItemActive,
                 isActive && isAdmin && navStyles.tabItemActiveCompact,
+                isActive && isCompact && navStyles.tabItemActiveVeryCompact,
                 pressed && navStyles.tabPressed,
               ]}
             >
@@ -221,6 +230,10 @@ const navStyles = StyleSheet.create({
     gap: 2,
     paddingHorizontal: 5,
   },
+  pillContainerCompact: {
+    gap: 2,
+    padding: 5,
+  },
   tabItem: {
     height: 46,
     minWidth: 52,
@@ -235,6 +248,10 @@ const navStyles = StyleSheet.create({
     minWidth: 40,
     paddingHorizontal: 9,
   },
+  tabItemVeryCompact: {
+    minWidth: 36,
+    paddingHorizontal: 7,
+  },
   tabItemActive: {
     backgroundColor: "#18181B",
     paddingHorizontal: 18,
@@ -244,6 +261,11 @@ const navStyles = StyleSheet.create({
   tabItemActiveCompact: {
     paddingHorizontal: 12,
     gap: 5,
+    flexShrink: 1,
+  },
+  tabItemActiveVeryCompact: {
+    paddingHorizontal: 10,
+    gap: 4,
     flexShrink: 1,
   },
   tabPressed: {

@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FloatingBottomNav from "@/components/FloatingBottomNav";
 import { getApiTools, mapApiToolToAlat } from "@/Data/api";
+import { useResponsive } from "@/hooks/use-responsive";
 import type { ApiTool } from "@/Types/api";
 import { useAuth } from "@/contexts/AuthContexts";
 import {
@@ -48,7 +49,7 @@ function getStatusBadgeColors(status: StatusSewa): {
 
 export default function PesananScreen() {
   const insets = useSafeAreaInsets();
-  const isWeb = Platform.OS === "web";
+  const { paddingX, getTopPadding, getBottomPadding } = useResponsive();
   const { session } = useAuth();
   const { pesananList, refreshSewa } = useSewa();
   const { reviews, refreshReviews, addReview } = useReviews();
@@ -254,8 +255,8 @@ export default function PesananScreen() {
     });
   }
 
-  const topPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
-  const bottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
+  const topPadding = getTopPadding(insets.top, 18, 16);
+  const bottomPadding = getBottomPadding(insets.bottom, 110, 108);
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -269,7 +270,12 @@ export default function PesananScreen() {
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
       <View style={styles.container}>
-        <View style={[styles.headerBar, { paddingTop: topPadding }]}>
+        <View
+          style={[
+            styles.headerBar,
+            { paddingTop: topPadding, paddingHorizontal: paddingX },
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Kembali"
@@ -291,7 +297,7 @@ export default function PesananScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.content,
-            { paddingTop: 12, paddingBottom: bottomPadding },
+            { paddingTop: 12, paddingHorizontal: paddingX, paddingBottom: bottomPadding },
           ]}
         >
           <View pointerEvents="none" style={styles.topBackdrop} />
@@ -590,16 +596,16 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: isWeb ? 1600 : 900,
+    maxWidth: 1600,
     backgroundColor: "#F7F5F4",
     alignSelf: "center",
     overflow: "hidden",
   },
   content: {
     width: "100%",
-    maxWidth: isWeb ? 1450 : 900,
+    maxWidth: 1450,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 32 : 16,
+    paddingHorizontal: 16,
   },
   topBackdrop: {
     position: "absolute",

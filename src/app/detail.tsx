@@ -36,6 +36,7 @@ import {
 } from "../contexts/ReviewContext";
 import { useSewa } from "../contexts/SewaContext";
 import { pickDocumentFile, pickImageFile } from "../lib/imagePicker";
+import { useResponsive } from "../hooks/use-responsive";
 import type { Alat } from "../Types/alat";
 import type { ApiTool } from "../Types/api";
 
@@ -67,6 +68,7 @@ function getInitials(name: string): string {
 
 export default function DetailScreen() {
   const insets = useSafeAreaInsets();
+  const { isCompact, isMobile, paddingX, getTopPadding } = useResponsive();
   const params = useLocalSearchParams<{
     id?: string;
     source?: string;
@@ -342,7 +344,7 @@ export default function DetailScreen() {
           <View
             style={[
               styles.header,
-              { paddingTop: isWeb ? 18 : Math.max(insets.top + 8, 16) },
+              { paddingTop: getTopPadding(insets.top, 18, 16), paddingHorizontal: paddingX },
             ]}
           >
             <Pressable
@@ -387,14 +389,16 @@ export default function DetailScreen() {
     profile.name || session?.user.email?.split("@")[0] || "Pengguna";
   const penyewaEmail = session?.user.email ?? "-";
 
-  const topPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
-  const bottomBarOffset = isWeb ? 20 : Math.max(insets.bottom + 12, 16);
+  const topPadding = getTopPadding(insets.top, 18, 16);
+  const bottomBarOffset =
+    isWeb && !isMobile ? 20 : Math.max(insets.bottom + 12, 16);
   const showFloatingRentBar = !isAdmin && activeTab === "detail";
   const scrollBottomPadding = showFloatingRentBar
     ? bottomBarOffset + 94
-    : isWeb
+    : isWeb && !isMobile
       ? 36
       : Math.max(insets.bottom + 24, 30);
+  const heroHeight = isCompact ? 220 : isMobile ? 264 : 320;
 
   async function handleToggleStockReminder() {
     if (!alat || isAdmin) return;
@@ -666,7 +670,7 @@ export default function DetailScreen() {
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: topPadding }]}>
+        <View style={[styles.header, { paddingTop: topPadding, paddingHorizontal: paddingX }]}>
           <View style={!isAdmin ? styles.headerSideWide : styles.headerSide}>
             <Pressable
               accessibilityRole="button"
@@ -798,7 +802,7 @@ export default function DetailScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: scrollBottomPadding },
+            { paddingHorizontal: paddingX, paddingBottom: scrollBottomPadding },
           ]}
         >
           {successMsg && (
@@ -815,7 +819,7 @@ export default function DetailScreen() {
           {activeTab === "detail" && (
             <>
               <View
-                style={styles.heroCard}
+                style={[styles.heroCard, { height: heroHeight }]}
                 onLayout={(e) => {
                   const nextW = e.nativeEvent.layout.width;
                   if (nextW > 0 && nextW !== heroWidth) {
@@ -2080,8 +2084,13 @@ export default function DetailScreen() {
           transparent
           onRequestClose={() => setModalVisible(false)}
         >
-          <View style={styles.modalBackdrop}>
-            <View style={styles.modalCard}>
+          <View style={[styles.modalBackdrop, isCompact && { padding: 12 }]}>
+            <View
+              style={[
+                styles.modalCard,
+                isCompact && { padding: 16, borderRadius: 18 },
+              ]}
+            >
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Sewa & Bayar QRIS</Text>
                 <Pressable onPress={() => setModalVisible(false)}>
@@ -2089,14 +2098,24 @@ export default function DetailScreen() {
                 </Pressable>
               </View>
 
-              <ScrollView showsVerticalScrollIndicator={false}>
+              <ScrollView
+                style={styles.modalScroll}
+                contentContainerStyle={styles.modalScrollContent}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
                 <Text style={styles.modalItemTitle}>{alat.nama}</Text>
                 <Text style={styles.modalItemSub}>
                   Rp {alat.hargaSewa.toLocaleString("id-ID")} / hari • Stok:{" "}
                   {alat.stok} unit
                 </Text>
 
-                <View style={styles.durationStepperCard}>
+                <View
+                  style={[
+                    styles.durationStepperCard,
+                    isCompact && styles.durationStepperCardCompact,
+                  ]}
+                >
                   <View style={styles.durationStepperInfo}>
                     <Text style={styles.durationStepperTitle}>Jumlah Unit</Text>
                     <Text style={styles.durationStepperPrice}>
@@ -2104,7 +2123,12 @@ export default function DetailScreen() {
                     </Text>
                   </View>
 
-                  <View style={styles.durationStepperControls}>
+                  <View
+                    style={[
+                      styles.durationStepperControls,
+                      isCompact && styles.durationStepperControlsCompact,
+                    ]}
+                  >
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Kurangi jumlah unit"
@@ -2177,7 +2201,12 @@ export default function DetailScreen() {
                   </View>
                 </View>
 
-                <View style={styles.durationStepperCard}>
+                <View
+                  style={[
+                    styles.durationStepperCard,
+                    isCompact && styles.durationStepperCardCompact,
+                  ]}
+                >
                   <View style={styles.durationStepperInfo}>
                     <Text style={styles.durationStepperTitle}>Durasi Sewa</Text>
                     <Text style={styles.durationStepperPrice}>
@@ -2185,7 +2214,12 @@ export default function DetailScreen() {
                     </Text>
                   </View>
 
-                  <View style={styles.durationStepperControls}>
+                  <View
+                    style={[
+                      styles.durationStepperControls,
+                      isCompact && styles.durationStepperControlsCompact,
+                    ]}
+                  >
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Kurangi durasi sewa"
@@ -2262,7 +2296,7 @@ export default function DetailScreen() {
                   <View style={styles.qrisBox}>
                     <Image
                       source={{ uri: qrisImage }}
-                      style={styles.qrisImage}
+                      style={[styles.qrisImage, isCompact && { height: 170 }]}
                       contentFit="contain"
                     />
                     <Text style={styles.qrisHint}>
@@ -2339,7 +2373,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: isWeb ? 680 : 900,
+    maxWidth: 680,
     backgroundColor: "#F7F5F4",
     position: "relative",
     overflow: "hidden",
@@ -2452,7 +2486,7 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     width: "100%",
-    height: isWeb ? 320 : 264,
+    height: 264,
     borderRadius: 24,
     backgroundColor: "#E5E7EB",
     overflow: "hidden",
@@ -3020,14 +3054,23 @@ const styles = StyleSheet.create({
     padding: 20,
     borderWidth: 1,
     borderColor: "#E5E7EB",
+    overflow: "hidden",
+  },
+  modalScroll: {
+    flexShrink: 1,
+  },
+  modalScrollContent: {
+    paddingBottom: 6,
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
     marginBottom: 10,
   },
   modalTitle: {
+    flex: 1,
     fontSize: 18,
     fontWeight: "bold",
     color: "#111827",
@@ -3062,20 +3105,27 @@ const styles = StyleSheet.create({
   },
   durationStepperCard: {
     marginTop: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     borderRadius: 20,
     backgroundColor: "#F8F8FC",
     borderWidth: 1,
     borderColor: "#E5E7EB",
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    gap: 10,
+  },
+  durationStepperCardCompact: {
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 16,
+    gap: 8,
   },
   durationStepperInfo: {
     flex: 1,
-    minWidth: 0,
+    minWidth: 110,
   },
   durationStepperTitle: {
     fontSize: 15,
@@ -3091,42 +3141,51 @@ const styles = StyleSheet.create({
   durationStepperControls: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    flexShrink: 0,
+    gap: 10,
+  },
+  durationStepperControlsCompact: {
+    gap: 8,
   },
   stepperBtnMinus: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: 999,
     backgroundColor: "#E4E4E7",
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   stepperBtnDisabled: {
     backgroundColor: "#ECEEF2",
   },
   stepperBtnPlus: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: 999,
     backgroundColor: "#18181B",
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   stepperBtnPlusDisabled: {
     backgroundColor: "#9CA3AF",
   },
   stepperValueWrap: {
-    minWidth: 40,
+    width: 48,
+    flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
   },
   stepperValueInput: {
+    width: 44,
+    maxWidth: 44,
+    minWidth: 0,
     fontSize: 17,
     fontWeight: "800",
     color: "#18181B",
     lineHeight: 20,
     textAlign: "center",
-    minWidth: 36,
     paddingVertical: 0,
     paddingHorizontal: 2,
   },
@@ -3143,8 +3202,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E4E4E7",
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 6,
   },
   totalLabel: {
     fontSize: 13,
@@ -3155,6 +3216,7 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: "bold",
     color: "#18181B",
+    flexShrink: 1,
   },
   qrisBox: {
     alignItems: "center",
@@ -3193,6 +3255,7 @@ const styles = StyleSheet.create({
   },
   uploadRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 10,
   },
@@ -3206,6 +3269,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#F4F4F5",
     borderWidth: 1,
     borderColor: "#D4D4D8",
+    flexShrink: 0,
   },
   uploadBtnText: {
     fontSize: 12,
@@ -3214,6 +3278,7 @@ const styles = StyleSheet.create({
   },
   uploadFileName: {
     flex: 1,
+    minWidth: 120,
     fontSize: 12,
     color: "#64748B",
   },
@@ -3224,13 +3289,14 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   submitButton: {
-    height: 48,
+    minHeight: 48,
     backgroundColor: "#18181B",
     borderRadius: 999,
     justifyContent: "center",
     alignItems: "center",
     marginTop: 20,
-    paddingHorizontal: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
   },
   buttonDisabled: {
     opacity: 0.55,
@@ -3239,6 +3305,7 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 14,
     fontWeight: "bold",
+    textAlign: "center",
   },
   waContainer: {
     width: "100%",
@@ -3595,7 +3662,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#F7F5F4",
     borderRadius: 12,
     padding: 9,
-    minWidth: 190,
+    minWidth: 0,
+    maxWidth: "100%",
   },
   waFileCardMine: {
     backgroundColor: "rgba(255, 255, 255, 0.14)",
@@ -3618,7 +3686,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#F7F5F4",
     borderRadius: 12,
     padding: 9,
-    minWidth: 190,
+    minWidth: 0,
+    maxWidth: "100%",
   },
   waLocationIconBox: {
     width: 36,

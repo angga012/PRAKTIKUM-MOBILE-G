@@ -399,27 +399,25 @@ begin
     return new;
   end if;
 
+  if tg_op = 'DELETE' then
+    if old.alat_id is not null
+      and old.status in ('Menunggu Verifikasi', 'Disewa')
+    then
+      update public.alat
+      set stok = stok + old.jumlah
+      where id = old.alat_id;
+    end if;
+    return old;
+  end if;
+
   return new;
 end;
 $$;
 
-do $$
-begin
-  if not exists (
-    select 1
-    from pg_trigger t
-    join pg_class c on c.oid = t.tgrelid
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public'
-      and c.relname = 'pesanan_sewa'
-      and t.tgname = 'trg_sync_alat_stock_after_pesanan'
-      and not t.tgisinternal
-  ) then
-    create trigger trg_sync_alat_stock_after_pesanan
-      after insert or update of status on public.pesanan_sewa
-      for each row execute procedure public.sync_alat_stock_after_pesanan();
-  end if;
-end $$;
+drop trigger if exists trg_sync_alat_stock_after_pesanan on public.pesanan_sewa;
+create trigger trg_sync_alat_stock_after_pesanan
+  after insert or update of status or delete on public.pesanan_sewa
+  for each row execute procedure public.sync_alat_stock_after_pesanan();
 
 do $$
 begin
@@ -454,6 +452,12 @@ create policy "Hanya admin ubah status pesanan"
   to authenticated
   using (public.is_admin())
   with check (public.is_admin());
+
+drop policy if exists "Hanya admin hapus pesanan" on public.pesanan_sewa;
+create policy "Hanya admin hapus pesanan"
+  on public.pesanan_sewa for delete
+  to authenticated
+  using (public.is_admin());
 
 grant select, insert, update, delete on public.pesanan_sewa to authenticated;
 

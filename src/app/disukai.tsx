@@ -9,13 +9,13 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import AlatCard from "@/components/AlatCard";
 import FloatingBottomNav from "@/components/FloatingBottomNav";
 import { mapApiToolToAlat } from "@/Data/api";
+import { useResponsive } from "@/hooks/use-responsive";
 import type { ApiTool } from "@/Types/api";
 import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
@@ -23,10 +23,14 @@ import { useFavorites } from "@/contexts/FavoritesContext";
 
 export default function DisukaiScreen() {
   const insets = useSafeAreaInsets();
-  const isWeb = Platform.OS === "web";
-  const { width } = useWindowDimensions();
-  const mobileCardWidth = Math.max(140, (width - 32 - 12) / 2);
-  const itemWidth = !isWeb ? mobileCardWidth : "48.5%";
+  const {
+    paddingX,
+    gridGap,
+    getCardWidth,
+    getTopPadding,
+    getBottomPadding,
+  } = useResponsive();
+  const itemWidth = getCardWidth(1450);
 
   const { isAdmin, profile } = useAuth();
   const { alatList } = useAlat();
@@ -46,8 +50,8 @@ export default function DisukaiScreen() {
     [alatList, likedAlatIds],
   );
 
-  const topPadding = isWeb ? 18 : Math.max(insets.top + 8, 16);
-  const bottomPadding = isWeb ? 110 : Math.max(insets.bottom + 96, 108);
+  const topPadding = getTopPadding(insets.top, 18, 16);
+  const bottomPadding = getBottomPadding(insets.bottom, 110, 108);
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -85,7 +89,12 @@ export default function DisukaiScreen() {
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
       <View style={styles.container}>
-        <View style={[styles.headerBar, { paddingTop: topPadding }]}>
+        <View
+          style={[
+            styles.headerBar,
+            { paddingTop: topPadding, paddingHorizontal: paddingX },
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Kembali"
@@ -121,7 +130,7 @@ export default function DisukaiScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.content,
-            { paddingTop: 12, paddingBottom: bottomPadding },
+            { paddingTop: 12, paddingHorizontal: paddingX, paddingBottom: bottomPadding },
           ]}
         >
           <View pointerEvents="none" style={styles.topBackdrop} />
@@ -153,7 +162,12 @@ export default function DisukaiScreen() {
             </View>
           ) : (
             <View style={styles.section}>
-              <View style={styles.grid}>
+              <View
+                style={[
+                  styles.grid,
+                  { columnGap: gridGap, rowGap: gridGap },
+                ]}
+              >
                 {likedAlatList.map((alat) => (
                   <View
                     key={`alat-${alat.id}`}
@@ -206,16 +220,16 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: isWeb ? 1600 : 900,
+    maxWidth: 1600,
     backgroundColor: "#F7F5F4",
     alignSelf: "center",
     overflow: "hidden",
   },
   content: {
     width: "100%",
-    maxWidth: isWeb ? 1450 : 900,
+    maxWidth: 1450,
     alignSelf: "center",
-    paddingHorizontal: isWeb ? 32 : 16,
+    paddingHorizontal: 16,
   },
   topBackdrop: {
     position: "absolute",
@@ -269,7 +283,7 @@ const styles = StyleSheet.create({
     marginBottom: 3,
   },
   title: {
-    fontSize: isWeb ? 26 : 23,
+    fontSize: 23,
     fontWeight: "800",
     color: "#18181B",
     letterSpacing: -0.4,
@@ -382,11 +396,12 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
+    justifyContent: "flex-start",
+    columnGap: 12,
     rowGap: 14,
   },
   gridItem: {
-    width: "48.5%",
+    marginBottom: 2,
   },
   apiCard: {
     flex: 1,

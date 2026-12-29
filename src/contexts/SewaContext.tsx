@@ -729,15 +729,22 @@ export function SewaProvider({ children }: PropsWithChildren) {
   }
 
   async function deletePesanan(id: number) {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("pesanan_sewa")
       .delete()
-      .eq("id", id);
+      .eq("id", id)
+      .select("id");
 
     if (error) {
       throw formatSupabaseError(
         error,
         "Gagal menghapus pesanan dari database Supabase.",
+      );
+    }
+
+    if (!data || data.length === 0) {
+      throw new Error(
+        "Pesanan tidak terhapus di database Supabase. Jalankan policy DELETE admin untuk tabel pesanan_sewa di Supabase SQL Editor (lihat schema.sql).",
       );
     }
 
