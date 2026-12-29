@@ -392,8 +392,8 @@ export function NotificationProvider({ children }: PropsWithChildren) {
 
       const nextInbox = [newItem, ...inboxRef.current].slice(0, MAX_INBOX_ITEMS);
       await persistInbox(nextInbox);
-      showToastBanner(newItem);
 
+      let sentOsNotification = false;
       if (input.sendLocalPush !== false && Platform.OS !== "web") {
         try {
           await sendImmediateLocalNotification({
@@ -404,9 +404,14 @@ export function NotificationProvider({ children }: PropsWithChildren) {
               ...(input.params ?? {}),
             },
           });
+          sentOsNotification = true;
         } catch {
-          // Abaikan jika izin notifikasi OS belum diberikan agar alur utama tetap lancar
+          // Fallback ke toast dalam aplikasi jika izin notifikasi OS belum diberikan
         }
+      }
+
+      if (!sentOsNotification) {
+        showToastBanner(newItem);
       }
     },
     [persistInbox, showToastBanner],
