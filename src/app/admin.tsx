@@ -116,7 +116,7 @@ export default function AdminScreen() {
 
   // State form Posting Barang
   const [postNama, setPostNama] = useState("");
-  const [postKategori, setPostKategori] = useState("");
+  const [postKategori, setPostKategori] = useState("Peralatan Listrik");
   const [postHargaSewa, setPostHargaSewa] = useState("");
   const [postStokText, setPostStokText] = useState("1");
   const [postDeskripsi, setPostDeskripsi] = useState("");
@@ -548,7 +548,7 @@ export default function AdminScreen() {
                 <TextInput
                   value={postNama}
                   onChangeText={setPostNama}
-                  placeholder="Masukan nama barang"
+                  placeholder="Nama Barang "
                   placeholderTextColor="#9CA3AF"
                   style={styles.input}
                 />
@@ -613,6 +613,7 @@ export default function AdminScreen() {
                           setPostHargaSewa(formatRibuan(text))
                         }
                         keyboardType="numeric"
+                        placeholder="50.000"
                         placeholderTextColor="#9CA3AF"
                         style={styles.priceInputInner}
                       />
@@ -633,7 +634,7 @@ export default function AdminScreen() {
                         style={({ pressed }) => [
                           styles.stockStepperBtnMinus,
                           (!Number.isFinite(parsedPostStok) || parsedPostStok <= 1) &&
-                          styles.stockStepperBtnDisabled,
+                            styles.stockStepperBtnDisabled,
                           pressed && parsedPostStok > 1 && styles.pressed,
                         ]}
                       >
@@ -746,7 +747,7 @@ export default function AdminScreen() {
                 </View>
 
                 <Text style={styles.inputLabel}>
-                  Atau Masukkan URL Gambar
+                  Atau Masukkan URL Gambar (Opsional)
                 </Text>
                 <TextInput
                   value={postGambar}
@@ -1133,7 +1134,7 @@ export default function AdminScreen() {
                       statusFilter === "Semua"
                         ? pesananList.length
                         : pesananList.filter((o) => o.status === statusFilter)
-                          .length;
+                            .length;
                     return (
                       <Pressable
                         key={statusFilter}

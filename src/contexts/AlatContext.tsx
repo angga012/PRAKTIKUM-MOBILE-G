@@ -10,6 +10,10 @@ import {
 import { AppState, Platform } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
+import {
+  useNotifications,
+  type ReminderPreferences,
+} from "@/contexts/NotificationContext";
 import { daftarAlat } from "@/Data/alat";
 import { readFastCache, writeFastCache } from "@/lib/fastCache";
 import { uploadMediaToSupabase } from "@/lib/mediaStorage";
@@ -113,19 +117,86 @@ function formatSupabaseError(error: unknown, fallback: string): Error {
 }
 
 export function AlatProvider({ children }: PropsWithChildren) {
-  const { session } = useAuth();
+  const { isAdmin, session } = useAuth();
+  const {
+    pushInAppNotification,
+    reminderPrefs,
+    removeWatchedStock,
+    watchedStockIds,
+  } = useNotifications();
   const [alatList, setAlatList] = useState<Alat[]>(daftarAlat);
   const [isLoadingAlat, setIsLoadingAlat] = useState(true);
   const [alatError, setAlatError] = useState<string | null>(null);
   const alatListRef = useRef<Alat[]>(daftarAlat);
+  const hasLoadedRemoteRef = useRef(false);
+  const reminderPrefsRef = useRef<ReminderPreferences>(reminderPrefs);
+  const watchedStockIdsRef = useRef<number[]>(watchedStockIds);
   const lastFetchAtRef = useRef(0);
   const inFlightRefreshRef = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    reminderPrefsRef.current = reminderPrefs;
+  }, [reminderPrefs]);
+
+  useEffect(() => {
+    watchedStockIdsRef.current = watchedStockIds;
+  }, [watchedStockIds]);
 
   const persistCache = useCallback((next: Alat[]) => {
     alatListRef.current = next;
     setAlatList(next);
     saveStoredAlat(next);
   }, []);
+
+  const notifyCatalogChanges = useCallback(
+    (prevList: Alat[], nextList: Alat[]) => {
+      if (!session || isAdmin) return;
+      const prevMap = new Map(prevList.map((item) => [item.id, item]));
+      const prefs = reminderPrefsRef.current;
+      const watchedSet = new Set(watchedStockIdsRef.current);
+
+      for (const next of nextList) {
+        if (watchedSet.has(next.id) && next.stok > 0) {
+          removeWatchedStock(next.id);
+          void pushInAppNotification({
+            type: "system",
+            title: "Barang Yang Anda Tunggu Ready!",
+            body: `${next.nama} kini sudah tersedia (${next.stok} unit). Yuk segera sewa sebelum kehabisan!`,
+            route: "/detail",
+            params: { id: String(next.id) },
+          });
+          continue;
+        }
+
+        if (!hasLoadedRemoteRef.current) continue;
+
+        const prev = prevMap.get(next.id);
+        if (!prev && prefs.newProductReminder) {
+          void pushInAppNotification({
+            type: "system",
+            title: "Barang Terbaru Tersedia",
+            body: `${next.nama} (${next.kategori}) baru ditambahkan • Rp ${next.hargaSewa.toLocaleString("id-ID")}/hari.`,
+            route: "/detail",
+            params: { id: String(next.id) },
+          });
+        } else if (
+          prev &&
+          prev.stok <= 0 &&
+          next.stok > 0 &&
+          prefs.stockReadyReminder
+        ) {
+          void pushInAppNotification({
+            type: "system",
+            title: "Stok Alat Sudah Ready",
+            body: `${next.nama} kini tersedia kembali (${next.stok} unit). Yuk segera sewa!`,
+            route: "/detail",
+            params: { id: String(next.id) },
+          });
+        }
+      }
+    },
+    [isAdmin, pushInAppNotification, removeWatchedStock, session],
+  );
 
   const refreshAlat = useCallback(
     async (force = false) => {
@@ -152,7 +223,9 @@ export function AlatProvider({ children }: PropsWithChildren) {
           lastFetchAtRef.current = Date.now();
           setAlatError(null);
           const mapped = ((data ?? []) as AlatRow[]).map(mapRowToAlat);
+          notifyCatalogChanges(alatListRef.current, mapped);
           persistCache(mapped);
+          hasLoadedRemoteRef.current = true;
         } catch (error: unknown) {
           setAlatError(
             formatSupabaseError(
@@ -169,7 +242,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
       inFlightRefreshRef.current = task;
       return task;
     },
-    [persistCache],
+    [notifyCatalogChanges, persistCache],
   );
 
   const adjustAlatStockLocal = useCallback(
@@ -198,6 +271,8 @@ export function AlatProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    hasLoadedRemoteRef.current = false;
+    lastFetchAtRef.current = 0;
     void refreshAlat(true);
   }, [refreshAlat, session?.user.id]);
 
@@ -247,6 +322,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
         mapped,
         ...alatListRef.current.filter((item) => item.id !== mapped.id),
       ].sort((a, b) => b.id - a.id);
+      notifyCatalogChanges(alatListRef.current, next);
       persistCache(next);
     };
 
@@ -328,7 +404,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
     };
-  }, [persistCache, refreshAlat, session?.user.id]);
+  }, [notifyCatalogChanges, persistCache, refreshAlat, session?.user.id]);
 
   async function addAlat(input: AlatInput) {
     const gambarUrl = await uploadMediaToSupabase(
