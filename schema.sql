@@ -670,7 +670,12 @@ begin
       from public.profiles p
       where p.id <> caller_id
         and (
-          (p_target_user_id is not null and p.id = p_target_user_id)
+          (
+            p_target_role = 'all_users'
+            and coalesce(p.role, 'user') <> 'admin'
+            and lower(coalesce(p.email, '')) <> 'admin@sewaalat.com'
+          )
+          or (p_target_user_id is not null and p.id = p_target_user_id)
           or (
             p_target_user_id is null
             and nullif(trim(coalesce(p_target_email, '')), '') is not null
@@ -685,7 +690,8 @@ begin
     )
     select t.id, t.expo_push_token
     from targets t
-    where nullif(trim(coalesce(t.expo_push_token, '')), '') is not null;
+    where p_target_role = 'all_users'
+      or nullif(trim(coalesce(t.expo_push_token, '')), '') is not null;
     return;
   end if;
 end;

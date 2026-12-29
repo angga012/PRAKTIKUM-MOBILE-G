@@ -3,12 +3,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PropsWithChildren,
 } from "react";
 import { AppState, Platform } from "react-native";
 
+import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
 import { readFastCache, writeFastCache } from "@/lib/fastCache";
@@ -248,12 +250,24 @@ function postChatBroadcast() {
 
 export function ChatProvider({ children }: PropsWithChildren) {
   const { isAdmin, profile, session } = useAuth();
+  const { alatList } = useAlat();
   const { pushInAppNotification, sendRemoteNotificationToTarget } =
     useNotifications();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [profileEntries, setProfileEntries] = useState<ProfileDirectoryEntry[]>(
     [],
   );
+
+  const resolvedMessages = useMemo(() => {
+    if (alatList.length === 0) return messages;
+    const alatNameMap = new Map(alatList.map((item) => [item.id, item.nama]));
+    return messages.map((msg) => {
+      if (msg.targetKey.startsWith("api-")) return msg;
+      const liveNama = alatNameMap.get(msg.alatId);
+      if (!liveNama || liveNama === msg.alatNama) return msg;
+      return { ...msg, alatNama: liveNama };
+    });
+  }, [alatList, messages]);
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const hasLoadedRemoteRef = useRef(false);
@@ -704,16 +718,16 @@ export function ChatProvider({ children }: PropsWithChildren) {
   );
 
   const getAllThreads = useCallback(
-    (): ChatThread[] => buildThreadsFromMessages(messages),
-    [buildThreadsFromMessages, messages],
+    (): ChatThread[] => buildThreadsFromMessages(resolvedMessages),
+    [buildThreadsFromMessages, resolvedMessages],
   );
 
   const getThreadsForTool = useCallback(
     (targetKey: string): ChatThread[] =>
       buildThreadsFromMessages(
-        messages.filter((m) => m.targetKey === targetKey),
+        resolvedMessages.filter((m) => m.targetKey === targetKey),
       ),
-    [buildThreadsFromMessages, messages],
+    [buildThreadsFromMessages, resolvedMessages],
   );
 
   const getMessagesForUserThread = useCallback(
@@ -723,7 +737,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
       userId?: string | null,
     ): ChatMessage[] => {
       const normalizedEmail = userEmail.trim().toLowerCase();
-      return messages
+      return resolvedMessages
         .filter((m) => {
           if (m.targetKey !== targetKey) return false;
           if (userId && m.threadUserId) {
@@ -733,7 +747,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
         })
         .sort((a, b) => a.createdAtIso.localeCompare(b.createdAtIso));
     },
-    [messages],
+    [resolvedMessages],
   );
 
   const insertMessage = useCallback(
@@ -940,7 +954,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
   return (
     <ChatContext.Provider
       value={{
-        messages,
+        messages: resolvedMessages,
         adminAvatarUrl,
         adminDisplayName,
         refreshChat,

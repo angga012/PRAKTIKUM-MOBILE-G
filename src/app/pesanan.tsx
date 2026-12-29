@@ -334,6 +334,7 @@ export default function PesananScreen() {
                   <View key={order.id} style={styles.orderCard}>
                     <View style={styles.orderTopRow}>
                       <Image
+                        key={`${order.id}-${order.alatGambar}`}
                         source={{ uri: order.alatGambar }}
                         style={styles.orderImage}
                         contentFit="contain"
@@ -441,6 +442,7 @@ export default function PesananScreen() {
                 <ScrollView showsVerticalScrollIndicator={false}>
                   <View style={styles.modalToolRow}>
                     <Image
+                      key={`${selectedOrder.id}-${selectedOrder.alatGambar}`}
                       source={{ uri: selectedOrder.alatGambar }}
                       style={styles.modalToolImage}
                       contentFit="contain"

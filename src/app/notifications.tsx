@@ -1,11 +1,9 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
-import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
@@ -26,44 +24,11 @@ import {
 import { useSewa } from "@/contexts/SewaContext";
 import {
   computeOrderDueDateMs,
-  DAILY_ID,
   formatDueCountdownLabel,
-  getScheduledNotificationsAsync,
   resolveNotificationRoute,
-  scheduleLocalNotification,
-  sendRemotePushTestNotification,
-  toggleDailyReminder,
 } from "@/lib/notifications";
 
 const isWeb = Platform.OS === "web";
-const DAILY_STORAGE_KEY = "daily_reminder_enabled_v1";
-
-async function readDailyFlag(): Promise<boolean> {
-  try {
-    const val = isWeb
-      ? typeof localStorage !== "undefined"
-        ? localStorage.getItem(DAILY_STORAGE_KEY)
-        : null
-      : await SecureStore.getItemAsync(DAILY_STORAGE_KEY);
-    return val === "1";
-  } catch {
-    return false;
-  }
-}
-
-async function saveDailyFlag(enabled: boolean): Promise<void> {
-  try {
-    if (isWeb) {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(DAILY_STORAGE_KEY, enabled ? "1" : "0");
-      }
-      return;
-    }
-    await SecureStore.setItemAsync(DAILY_STORAGE_KEY, enabled ? "1" : "0");
-  } catch {
-    // Abaikan error storage
-  }
-}
 
 export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
@@ -77,21 +42,13 @@ export default function NotificationsScreen() {
     reminderPrefs,
     isStockWatched,
     updateReminderPref,
-    expoPushToken,
-    permissionStatus,
-    isRegistering,
-    tokenError,
-    registerPushToken,
     markAsRead,
     markAllAsRead,
     clearInbox,
   } = useNotifications();
 
   const [activeTab, setActiveTab] = useState<"inbox" | "push">("inbox");
-  const [isDailyOn, setIsDailyOn] = useState(reminderPrefs.dailyReminder);
-  const [isSendingRemote, setIsSendingRemote] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -135,94 +92,6 @@ export default function NotificationsScreen() {
     () => [...alatList].sort((a, b) => b.id - a.id).slice(0, 3),
     [alatList],
   );
-
-  const refreshDailyStatus = useCallback(async () => {
-    try {
-      const [items, storedFlag] = await Promise.all([
-        getScheduledNotificationsAsync(),
-        readDailyFlag(),
-      ]);
-      const hasScheduled = items.some((i) => i.identifier === DAILY_ID);
-      setIsDailyOn(hasScheduled || storedFlag);
-    } catch {
-      setIsDailyOn(await readDailyFlag());
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshDailyStatus();
-  }, [refreshDailyStatus]);
-
-  async function handleToggleDaily() {
-    setFeedback(null);
-    setErrorMsg(null);
-    const nextState = !isDailyOn;
-    try {
-      if (!isWeb) {
-        await toggleDailyReminder(nextState, isAdmin);
-      }
-      await saveDailyFlag(nextState);
-      setIsDailyOn(nextState);
-      updateReminderPref("dailyReminder", nextState);
-      setFeedback(
-        nextState
-          ? "Pengingat harian pukul 09.00 diaktifkan."
-          : "Pengingat harian pukul 09.00 dinonaktifkan.",
-      );
-    } catch (e: unknown) {
-      setErrorMsg(
-        e instanceof Error ? e.message : "Gagal mengatur pengingat harian.",
-      );
-    }
-  }
-
-  async function handleSchedule5s() {
-    setFeedback(null);
-    setErrorMsg(null);
-    try {
-      await scheduleLocalNotification(
-        {
-          title: "Pengingat Sewa Alat",
-          body: "Cek status penyewaan alat Anda di aplikasi.",
-          data: { route: "/pesanan" },
-        },
-        5,
-      );
-      setFeedback(
-        "Notifikasi dijadwalkan 5 detik.",
-      );
-    } catch (e: unknown) {
-      setErrorMsg(
-        e instanceof Error ? e.message : "Gagal menjadwalkan notifikasi.",
-      );
-    }
-  }
-
-  async function handleSendRemotePush() {
-    if (!expoPushToken || isSendingRemote) return;
-    setFeedback(null);
-    setErrorMsg(null);
-    setIsSendingRemote(true);
-    try {
-      const res = await sendRemotePushTestNotification({
-        expoPushToken,
-        title: "Pembaruan Sewa Alat",
-        body: "Ketuk untuk melihat riwayat dan status sewa alat Anda.",
-        data: { route: "/pesanan" },
-      });
-      setFeedback(
-        res.id
-          ? `Remote push terkirim ke perangkat (Ticket: ${res.id}).`
-          : "Remote push berhasil dikirim ke perangkat.",
-      );
-    } catch (e: unknown) {
-      setErrorMsg(
-        e instanceof Error ? e.message : "Gagal mengirim remote push.",
-      );
-    } finally {
-      setIsSendingRemote(false);
-    }
-  }
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -707,104 +576,9 @@ export default function NotificationsScreen() {
                 )}
               </View>
 
-              <View style={styles.pushCard}>
-                <Text style={styles.pushTitle}>
-                  Pengingat Harian & Uji Notifikasi
-                </Text>
-                <Text style={styles.pushSub}>
-                  Menampilkan notifikasi di status bar HP.
-                </Text>
-
-                <Pressable
-                  onPress={() => void handleSchedule5s()}
-                  style={styles.primaryBtn}
-                >
-                  <Ionicons name="time-outline" size={18} color="#FFFFFF" />
-                  <Text style={styles.primaryBtnText}>
-                    Notifikasi 5 Detik
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => void handleToggleDaily()}
-                  style={styles.outlineBtn}
-                >
-                  <Ionicons
-                    name={
-                      isDailyOn
-                        ? "notifications-off-outline"
-                        : "notifications-outline"
-                    }
-                    size={18}
-                    color="#18181B"
-                  />
-                  <Text style={styles.outlineBtnText}>
-                    {isDailyOn
-                      ? "Nonaktifkan Pengingat Harian 09.00"
-                      : "Aktifkan Pengingat Harian 09.00"}
-                  </Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.pushCard}>
-                <Text style={styles.pushTitle}>Token & Remote Push</Text>
-                <Text style={styles.pushSub}>
-                  Status Izin: {permissionStatus ?? "Memeriksa..."}
-                </Text>
-                <Text selectable style={styles.tokenBox}>
-                  {expoPushToken ?? "Belum tersedia"}
-                </Text>
-                {tokenError && <Text style={styles.warnText}>{tokenError}</Text>}
-
-                <Pressable
-                  disabled={isRegistering}
-                  onPress={() => void registerPushToken()}
-                  style={styles.outlineBtn}
-                >
-                  {isRegistering ? (
-                    <ActivityIndicator size="small" color="#18181B" />
-                  ) : (
-                    <Text style={styles.outlineBtnText}>
-                      Perbarui Push Token
-                    </Text>
-                  )}
-                </Pressable>
-
-                <Pressable
-                  disabled={!expoPushToken || isSendingRemote}
-                  onPress={() => void handleSendRemotePush()}
-                  style={[
-                    styles.primaryBtn,
-                    (!expoPushToken || isSendingRemote) && styles.btnMuted,
-                  ]}
-                >
-                  {isSendingRemote ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <>
-                      <Ionicons name="send-outline" size={17} color="#FFFFFF" />
-                      <Text style={styles.primaryBtnText}>
-                        Kirim Remote Push
-                      </Text>
-                    </>
-                  )}
-                </Pressable>
-              </View>
-
-              {(feedback || errorMsg) && (
-                <View
-                  style={[
-                    styles.feedbackBox,
-                    errorMsg ? styles.feedbackErr : styles.feedbackOk,
-                  ]}
-                >
-                  <Text
-                    style={
-                      errorMsg ? styles.feedbackErrText : styles.feedbackOkText
-                    }
-                  >
-                    {errorMsg ?? feedback}
-                  </Text>
+              {feedback && (
+                <View style={[styles.feedbackBox, styles.feedbackOk]}>
+                  <Text style={styles.feedbackOkText}>{feedback}</Text>
                 </View>
               )}
             </View>
@@ -1302,32 +1076,6 @@ const styles = StyleSheet.create({
     color: "#52525B",
     lineHeight: 18,
   },
-  tokenBox: {
-    fontSize: 12,
-    color: "#18181B",
-    backgroundColor: "#F4F4F5",
-    padding: 10,
-    borderRadius: 10,
-  },
-  warnText: {
-    fontSize: 12,
-    color: "#B45309",
-    lineHeight: 17,
-  },
-  primaryBtn: {
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: "#18181B",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  primaryBtnText: {
-    color: "#FFFFFF",
-    fontSize: 13.5,
-    fontWeight: "700",
-  },
   outlineBtn: {
     height: 44,
     borderRadius: 12,
@@ -1344,9 +1092,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
   },
-  btnMuted: {
-    opacity: 0.5,
-  },
   feedbackBox: {
     padding: 12,
     borderRadius: 12,
@@ -1356,18 +1101,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#ECFDF5",
     borderColor: "#6EE7B7",
   },
-  feedbackErr: {
-    backgroundColor: "#FEF2F2",
-    borderColor: "#FCA5A5",
-  },
   feedbackOkText: {
     fontSize: 12.5,
     color: "#065F46",
-    fontWeight: "600",
-  },
-  feedbackErrText: {
-    fontSize: 12.5,
-    color: "#B91C1C",
     fontWeight: "600",
   },
 });

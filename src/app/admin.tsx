@@ -1193,6 +1193,7 @@ export default function AdminScreen() {
                       <View key={order.id} style={styles.orderCard}>
                         <View style={styles.orderTopRow}>
                           <Image
+                            key={`${order.id}-${order.alatGambar}`}
                             source={{ uri: order.alatGambar }}
                             style={styles.orderImage}
                             contentFit="cover"

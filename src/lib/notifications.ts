@@ -512,16 +512,21 @@ export async function sendRemotePushTestNotification(params: {
   };
 }
 
+export type RemotePushBatchResult = {
+  sentCount: number;
+  error: string | null;
+};
+
 /**
  * Mengirim remote push notification ke daftar Expo Push Token penerima
- * secara fire-and-forget tanpa melempar error ke UI.
+ * dalam batch (maks. 100 token/request) tanpa melempar error ke UI.
  */
 export async function sendRemotePushNotificationsBatch(params: {
   tokens: string[];
   title: string;
   body: string;
   data?: Record<string, unknown>;
-}): Promise<void> {
+}): Promise<RemotePushBatchResult> {
   const uniqueTokens = Array.from(
     new Set(
       params.tokens
@@ -529,31 +534,84 @@ export async function sendRemotePushNotificationsBatch(params: {
         .filter((t) => isValidExpoPushToken(t)),
     ),
   );
-  if (uniqueTokens.length === 0) return;
-
-  const messages = uniqueTokens.map((to) => ({
-    to,
-    sound: "default",
-    priority: "high",
-    title: params.title,
-    body: params.body,
-    data: params.data ?? {},
-    channelId: DEFAULT_CHANNEL_ID,
-  }));
-
-  try {
-    await fetch(EXPO_PUSH_ENDPOINT, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Accept-Encoding": "gzip, deflate",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(messages.length === 1 ? messages[0] : messages),
-    });
-  } catch {
-    // Abaikan kegagalan jaringan saat mengirim push ke Expo API
+  if (uniqueTokens.length === 0) {
+    return { sentCount: 0, error: null };
   }
+
+  const CHUNK_SIZE = 100;
+  let sentCount = 0;
+  let lastError: string | null = null;
+
+  for (let i = 0; i < uniqueTokens.length; i += CHUNK_SIZE) {
+    const chunk = uniqueTokens.slice(i, i + CHUNK_SIZE);
+    const messages = chunk.map((to) => ({
+      to,
+      sound: "default",
+      priority: "high",
+      title: params.title,
+      body: params.body,
+      data: params.data ?? {},
+      channelId: DEFAULT_CHANNEL_ID,
+    }));
+
+    try {
+      const response = await fetch(EXPO_PUSH_ENDPOINT, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Accept-Encoding": "gzip, deflate",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(messages.length === 1 ? messages[0] : messages),
+      });
+
+      if (!response.ok) {
+        lastError = `HTTP ${response.status} dari layanan Expo Push.`;
+        continue;
+      }
+
+      const result = (await response.json()) as ExpoPushApiResponse;
+      if (Array.isArray(result.errors) && result.errors.length > 0) {
+        lastError =
+          result.errors[0].message ??
+          result.errors[0].code ??
+          "Expo Push API mengembalikan error.";
+        continue;
+      }
+
+      const tickets = Array.isArray(result.data)
+        ? result.data
+        : result.data
+          ? [result.data]
+          : [];
+
+      if (tickets.length === 0) {
+        sentCount += chunk.length;
+        continue;
+      }
+
+      for (const ticket of tickets) {
+        if (ticket.status === "ok" || !ticket.status) {
+          sentCount += 1;
+        } else {
+          const detail = ticket.details?.error
+            ? ` (${ticket.details.error})`
+            : "";
+          lastError = `${ticket.message ?? "Push ditolak"}${detail}`;
+        }
+      }
+    } catch (error: unknown) {
+      lastError =
+        error instanceof Error
+          ? error.message
+          : "Gagal menghubungi layanan Expo Push.";
+    }
+  }
+
+  return {
+    sentCount,
+    error: sentCount > 0 ? null : lastError,
+  };
 }
 
 export function resolveNotificationRoute(

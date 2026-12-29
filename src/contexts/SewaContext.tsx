@@ -3,12 +3,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PropsWithChildren,
 } from "react";
 import { AppState, Platform } from "react-native";
 
+import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
 import { readFastCache, writeFastCache } from "@/lib/fastCache";
@@ -168,6 +170,7 @@ function getOrderStatusNotifContent(
 
 export function SewaProvider({ children }: PropsWithChildren) {
   const { isAdmin, session } = useAuth();
+  const { alatList } = useAlat();
   const {
     pushInAppNotification,
     reminderPrefs,
@@ -175,6 +178,26 @@ export function SewaProvider({ children }: PropsWithChildren) {
   } = useNotifications();
   const [qrisImage, setQrisImageState] = useState<string | null>(null);
   const [pesananList, setPesananList] = useState<PesananSewa[]>([]);
+
+  const resolvedPesananList = useMemo(() => {
+    if (alatList.length === 0) return pesananList;
+    const alatMap = new Map(alatList.map((item) => [item.id, item]));
+    return pesananList.map((order) => {
+      if (order.alatId === null) return order;
+      const liveAlat = alatMap.get(order.alatId);
+      if (!liveAlat) return order;
+      const nextNama = liveAlat.nama || order.alatNama;
+      const nextGambar = liveAlat.gambar || order.alatGambar;
+      if (nextNama === order.alatNama && nextGambar === order.alatGambar) {
+        return order;
+      }
+      return {
+        ...order,
+        alatNama: nextNama,
+        alatGambar: nextGambar,
+      };
+    });
+  }, [alatList, pesananList]);
 
   const prevOrdersRef = useRef<PesananSewa[]>([]);
   const hasLoadedRemoteRef = useRef(false);
@@ -336,7 +359,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
       order.penyewaEmail.trim().toLowerCase() === currentEmail;
 
     const activeUserRentals = !isAdmin
-      ? pesananList.filter((o) => isMyOrder(o) && o.status === "Disewa")
+      ? resolvedPesananList.filter((o) => isMyOrder(o) && o.status === "Disewa")
       : [];
 
     void syncRentalDueReminders(
@@ -345,8 +368,8 @@ export function SewaProvider({ children }: PropsWithChildren) {
     );
 
     const pendingOrders = isAdmin
-      ? pesananList.filter((o) => o.status === "Menunggu Verifikasi")
-      : pesananList.filter(
+      ? resolvedPesananList.filter((o) => o.status === "Menunggu Verifikasi")
+      : resolvedPesananList.filter(
           (o) => isMyOrder(o) && o.status === "Menunggu Verifikasi",
         );
 
@@ -405,10 +428,10 @@ export function SewaProvider({ children }: PropsWithChildren) {
     }
   }, [
     isAdmin,
-    pesananList,
     pushInAppNotification,
     reminderPrefs.dueDateReminder,
     reminderPrefs.pendingApprovalReminder,
+    resolvedPesananList,
     session,
   ]);
 
@@ -702,7 +725,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
     <SewaContext.Provider
       value={{
         qrisImage,
-        pesananList,
+        pesananList: resolvedPesananList,
         refreshSewa,
         setQrisImage,
         createPesanan,

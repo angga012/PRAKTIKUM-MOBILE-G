@@ -17,6 +17,7 @@ import { useAuth } from "@/contexts/AuthContexts";
 import { readFastCache, writeFastCache } from "@/lib/fastCache";
 import {
   ensureNotificationPermission,
+  isValidExpoPushToken,
   registerForPushNotificationsAsync,
   resolveNotificationRoute,
   sendImmediateLocalNotification,
@@ -79,6 +80,26 @@ export type RemoteTargetNotificationInput = {
   params?: Record<string, string>;
 };
 
+export type BroadcastAnnouncementInput = {
+  title: string;
+  body: string;
+  route?: string;
+  params?: Record<string, string>;
+};
+
+export type BroadcastAnnouncementResult = {
+  totalUsers: number;
+  inboxDelivered: number;
+  pushedDevices: number;
+  pushError: string | null;
+};
+
+export type BroadcastTargetSummary = {
+  totalUsers: number;
+  activeTokenCount: number;
+  error: string | null;
+};
+
 type RemoteNotificationRow = {
   id: string;
   type: AppNotificationType;
@@ -113,6 +134,10 @@ type NotificationContextValue = {
   sendRemoteNotificationToTarget: (
     input: RemoteTargetNotificationInput,
   ) => Promise<void>;
+  getBroadcastTargetSummary: () => Promise<BroadcastTargetSummary>;
+  sendBroadcastAnnouncement: (
+    input: BroadcastAnnouncementInput,
+  ) => Promise<BroadcastAnnouncementResult>;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   clearInbox: () => Promise<void>;
@@ -151,6 +176,19 @@ function mapRemoteRowToItem(row: RemoteNotificationRow): AppNotificationItem {
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
+  );
+}
+
+function isMissingColumnError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; message?: unknown };
+  const code = typeof record.code === "string" ? record.code : "";
+  const message = typeof record.message === "string" ? record.message : "";
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    message.includes("schema cache") ||
+    (message.includes("column") && message.includes("does not exist"))
   );
 }
 
@@ -674,7 +712,13 @@ export function NotificationProvider({ children }: PropsWithChildren) {
           .then(() => undefined, () => undefined);
       }
     },
-    [persistInbox, session?.user.id, showToastBanner, triggerLocalPushSafely],
+    [
+      isDuplicateRecentNotification,
+      persistInbox,
+      session?.user.id,
+      showToastBanner,
+      triggerLocalPushSafely,
+    ],
   );
 
   // Sinkronisasi inbox notifikasi antar device lewat tabel public.notifikasi + Realtime
@@ -773,7 +817,13 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       void supabase.removeChannel(channel);
       appStateSub.remove();
     };
-  }, [persistInbox, session?.user.id, showToastBanner, triggerLocalPushSafely]);
+  }, [
+    isDuplicateRecentNotification,
+    persistInbox,
+    session?.user.id,
+    showToastBanner,
+    triggerLocalPushSafely,
+  ]);
 
   const sendRemoteNotificationToTarget = useCallback(
     async (input: RemoteTargetNotificationInput) => {
@@ -848,6 +898,244 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       } catch {
         // Abaikan error push remote agar alur chat/sewa tidak terganggu
       }
+    },
+    [isAdmin, session?.user.id],
+  );
+
+  const getBroadcastTargetSummary =
+    useCallback(async (): Promise<BroadcastTargetSummary> => {
+      if (!isAdmin || !session?.user.id) {
+        return { totalUsers: 0, activeTokenCount: 0, error: null };
+      }
+
+      type ProfileTargetRow = {
+        id: string;
+        email?: string | null;
+        role?: string | null;
+        expo_push_token?: string | null;
+      };
+
+      let rows: ProfileTargetRow[] | null = null;
+      const res = await supabase
+        .from("profiles")
+        .select("id, email, role, expo_push_token")
+        .neq("id", session.user.id);
+
+      if (res.error && isMissingColumnError(res.error)) {
+        const legacyRes = await supabase
+          .from("profiles")
+          .select("id, email, role")
+          .neq("id", session.user.id);
+        if (legacyRes.error) {
+          return {
+            totalUsers: 0,
+            activeTokenCount: 0,
+            error: legacyRes.error.message,
+          };
+        }
+        rows = (legacyRes.data ?? []) as ProfileTargetRow[];
+      } else if (res.error) {
+        return {
+          totalUsers: 0,
+          activeTokenCount: 0,
+          error: res.error.message,
+        };
+      } else {
+        rows = (res.data ?? []) as ProfileTargetRow[];
+      }
+
+      const userRows = rows.filter((row) => {
+        const email =
+          typeof row.email === "string" ? row.email.trim().toLowerCase() : "";
+        return row.role !== "admin" && email !== "admin@sewaalat.com";
+      });
+
+      const uniqueTokens = new Set(
+        userRows
+          .map((row) =>
+            typeof row.expo_push_token === "string"
+              ? row.expo_push_token.trim()
+              : "",
+          )
+          .filter((token) => isValidExpoPushToken(token)),
+      );
+
+      return {
+        totalUsers: userRows.length,
+        activeTokenCount: uniqueTokens.size,
+        error: null,
+      };
+    }, [isAdmin, session?.user.id]);
+
+  const sendBroadcastAnnouncement = useCallback(
+    async (
+      input: BroadcastAnnouncementInput,
+    ): Promise<BroadcastAnnouncementResult> => {
+      if (!isAdmin || !session?.user.id) {
+        throw new Error("Hanya Admin yang dapat mengirim pengumuman.");
+      }
+
+      const cleanTitle = input.title.trim();
+      const cleanBody = input.body.trim();
+      if (!cleanTitle || !cleanBody) {
+        throw new Error("Judul dan isi pengumuman wajib diisi.");
+      }
+
+      type ProfileTargetRow = {
+        id: string;
+        email?: string | null;
+        role?: string | null;
+        expo_push_token?: string | null;
+      };
+
+      let profileRows: ProfileTargetRow[] | null = null;
+      const profileRes = await supabase
+        .from("profiles")
+        .select("id, email, role, expo_push_token")
+        .neq("id", session.user.id);
+
+      if (profileRes.error && isMissingColumnError(profileRes.error)) {
+        const legacyRes = await supabase
+          .from("profiles")
+          .select("id, email, role")
+          .neq("id", session.user.id);
+        if (legacyRes.error) {
+          throw new Error(
+            `Gagal mengambil daftar user: ${legacyRes.error.message}`,
+          );
+        }
+        profileRows = (legacyRes.data ?? []) as ProfileTargetRow[];
+      } else if (profileRes.error) {
+        throw new Error(
+          `Gagal mengambil daftar user: ${profileRes.error.message}`,
+        );
+      } else {
+        profileRows = (profileRes.data ?? []) as ProfileTargetRow[];
+      }
+
+      const userTargets = profileRows.filter((row) => {
+        const email =
+          typeof row.email === "string" ? row.email.trim().toLowerCase() : "";
+        return row.role !== "admin" && email !== "admin@sewaalat.com";
+      });
+
+      const allTokens = Array.from(
+        new Set(
+          userTargets
+            .map((row) =>
+              typeof row.expo_push_token === "string"
+                ? row.expo_push_token.trim()
+                : "",
+            )
+            .filter((token) => isValidExpoPushToken(token)),
+        ),
+      );
+
+      if (userTargets.length === 0) {
+        return {
+          totalUsers: 0,
+          inboxDelivered: 0,
+          pushedDevices: 0,
+          pushError: null,
+        };
+      }
+
+      let inboxDelivered = 0;
+      const rpcRes = await supabase.rpc("create_notification_for_target", {
+        p_target_role: "all_users",
+        p_target_user_id: null,
+        p_target_email: null,
+        p_type: "system",
+        p_title: cleanTitle,
+        p_body: cleanBody,
+        p_route: input.route ?? null,
+        p_params: input.params ?? null,
+      });
+
+      // Fallback jika schema.sql versi lama belum mendukung p_target_role = 'all_users'
+      if (
+        rpcRes.error ||
+        (Array.isArray(rpcRes.data) && rpcRes.data.length === 0)
+      ) {
+        const fallbackResults = await Promise.all(
+          userTargets.map((target) =>
+            supabase.rpc("create_notification_for_target", {
+              p_target_role: "user",
+              p_target_user_id: target.id,
+              p_target_email: target.email ?? null,
+              p_type: "system",
+              p_title: cleanTitle,
+              p_body: cleanBody,
+              p_route: input.route ?? null,
+              p_params: input.params ?? null,
+            }),
+          ),
+        );
+
+        let firstRpcError: string | null = rpcRes.error?.message ?? null;
+        for (const itemRes of fallbackResults) {
+          if (itemRes.error) {
+            if (!firstRpcError) firstRpcError = itemRes.error.message;
+            continue;
+          }
+          inboxDelivered += 1;
+          if (Array.isArray(itemRes.data)) {
+            for (const row of itemRes.data as Array<{
+              expo_push_token?: string | null;
+            }>) {
+              const token =
+                typeof row?.expo_push_token === "string"
+                  ? row.expo_push_token.trim()
+                  : "";
+              if (isValidExpoPushToken(token) && !allTokens.includes(token)) {
+                allTokens.push(token);
+              }
+            }
+          }
+        }
+
+        if (inboxDelivered === 0 && firstRpcError) {
+          throw new Error(
+            `Gagal menyimpan pengumuman ke kotak masuk user: ${firstRpcError}`,
+          );
+        }
+      } else if (Array.isArray(rpcRes.data)) {
+        inboxDelivered = rpcRes.data.length;
+        for (const row of rpcRes.data as Array<{
+          expo_push_token?: string | null;
+        }>) {
+          const token =
+            typeof row?.expo_push_token === "string"
+              ? row.expo_push_token.trim()
+              : "";
+          if (isValidExpoPushToken(token) && !allTokens.includes(token)) {
+            allTokens.push(token);
+          }
+        }
+      }
+
+      let pushedDevices = 0;
+      let pushError: string | null = null;
+      if (allTokens.length > 0) {
+        const pushRes = await sendRemotePushNotificationsBatch({
+          tokens: allTokens,
+          title: cleanTitle,
+          body: cleanBody,
+          data: {
+            ...(input.route ? { route: input.route } : {}),
+            ...(input.params ?? {}),
+          },
+        });
+        pushedDevices = pushRes.sentCount;
+        pushError = pushRes.error;
+      }
+
+      return {
+        totalUsers: userTargets.length,
+        inboxDelivered: inboxDelivered || userTargets.length,
+        pushedDevices,
+        pushError,
+      };
     },
     [isAdmin, session?.user.id],
   );
@@ -933,6 +1221,8 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         registerPushToken,
         pushInAppNotification,
         sendRemoteNotificationToTarget,
+        getBroadcastTargetSummary,
+        sendBroadcastAnnouncement,
         markAsRead,
         markAllAsRead,
         clearInbox,

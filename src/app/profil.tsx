@@ -2,12 +2,13 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Device from "expo-device";
 import { Image } from "expo-image";
-import { router } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -19,7 +20,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import AdminBroadcastCard from "@/components/AdminBroadcastCard";
 import FloatingBottomNav from "@/components/FloatingBottomNav";
+import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
 import {
   getChatPreviewText,
@@ -37,7 +40,7 @@ import { pickImageFile } from "@/lib/imagePicker";
 
 const isWeb = Platform.OS === "web";
 
-type SectionKey = "pribadi" | "riwayat" | "perangkat";
+type SectionKey = "pribadi" | "riwayat" | "perangkat" | "pengumuman";
 type RegionLevel = "kabupaten" | "kecamatan" | "kelurahan";
 
 function getInitials(name: string): string {
@@ -49,6 +52,7 @@ function getInitials(name: string): string {
 
 export default function ProfilScreen() {
   const insets = useSafeAreaInsets();
+  const { section } = useLocalSearchParams<{ section?: string }>();
   const {
     action,
     error: authError,
@@ -59,11 +63,40 @@ export default function ProfilScreen() {
     signOut,
     updateProfile,
   } = useAuth();
-  const { pesananList } = useSewa();
+  const { refreshAlat } = useAlat();
+  const { pesananList, refreshSewa } = useSewa();
   const { getAllThreads, getAvatarForUser, refreshChat } = useChat();
   const isSigningOut = action === "signOut";
 
-  const [openSection, setOpenSection] = useState<SectionKey | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAlat();
+      void refreshSewa();
+      if (isAdmin) {
+        void refreshChat();
+      }
+    }, [isAdmin, refreshAlat, refreshChat, refreshSewa]),
+  );
+
+  const [openSection, setOpenSection] = useState<SectionKey | null>(
+    section === "pribadi" ||
+      section === "riwayat" ||
+      section === "perangkat" ||
+      section === "pengumuman"
+      ? section
+      : null,
+  );
+
+  useEffect(() => {
+    if (
+      section === "pribadi" ||
+      section === "riwayat" ||
+      section === "perangkat" ||
+      section === "pengumuman"
+    ) {
+      setOpenSection(section);
+    }
+  }, [section]);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [editName, setEditName] = useState("");
   const [editStatus, setEditStatus] = useState("");
@@ -116,8 +149,12 @@ export default function ProfilScreen() {
     kelurahanOptions,
     regionSearchQuery,
   ]);
+  const normalizedUserEmail = userEmail.trim().toLowerCase();
+  const userId = session?.user.id;
   const myOrders = pesananList.filter(
-    (order) => order.penyewaEmail === userEmail,
+    (order) =>
+      (userId && order.userId === userId) ||
+      order.penyewaEmail.trim().toLowerCase() === normalizedUserEmail,
   );
 
   const toggleSection = (key: SectionKey) => {
@@ -312,9 +349,13 @@ export default function ProfilScreen() {
   return (
     <View style={styles.outerContainer}>
       <StatusBar style="dark" />
-      <View style={styles.container}>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
         <ScrollView
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
             { paddingTop: topPadding, paddingBottom: bottomPadding },
@@ -591,11 +632,9 @@ export default function ProfilScreen() {
                           <Text style={styles.value}>{userEmail}</Text>
                         </View>
                         <View style={[styles.infoItem, styles.infoItemLast]}>
-                          <Text style={styles.label}>Peran Akses (Role)</Text>
+                          <Text style={styles.label}>Akses</Text>
                           <Text style={styles.value}>
-                            {role === "admin"
-                              ? "Admin (Kelola Katalog)"
-                              : "User (Penyewa)"}
+                            {role === "admin" ? "Admin" : "User"}
                           </Text>
                         </View>
 
@@ -685,11 +724,9 @@ export default function ProfilScreen() {
                           </Text>
                         </View>
                         <View style={[styles.infoItem, styles.infoItemLast]}>
-                          <Text style={styles.label}>Peran Akses (Role)</Text>
+                          <Text style={styles.label}>Akses</Text>
                           <Text style={styles.value}>
-                            {role === "admin"
-                              ? "Admin (Kelola Katalog)"
-                              : "User (Penyewa)"}
+                            {role === "admin" ? "Admin" : "User"}
                           </Text>
                         </View>
 
@@ -849,6 +886,47 @@ export default function ProfilScreen() {
                   </View>
                 )}
               </View>
+
+              {isAdmin && (
+                <View style={styles.menuCard}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => toggleSection("pengumuman")}
+                    style={({ pressed }) => [
+                      styles.menuRow,
+                      pressed && styles.rowPressed,
+                    ]}
+                  >
+                    <View style={styles.menuLeft}>
+                      <View style={styles.menuIconCircle}>
+                        <Ionicons
+                          name="megaphone-outline"
+                          size={19}
+                          color="#18181B"
+                        />
+                      </View>
+                      <Text style={styles.menuTitle}>
+                        Kirim Pengumuman / Promo
+                      </Text>
+                    </View>
+                    <Ionicons
+                      name={
+                        openSection === "pengumuman"
+                          ? "chevron-down"
+                          : "chevron-forward"
+                      }
+                      size={18}
+                      color="#52525B"
+                    />
+                  </Pressable>
+
+                  {openSection === "pengumuman" && (
+                    <View style={styles.accordionBody}>
+                      <AdminBroadcastCard embedded />
+                    </View>
+                  )}
+                </View>
+              )}
 
               {isAdmin && (
                 <View style={styles.menuCard}>
@@ -1174,7 +1252,7 @@ export default function ProfilScreen() {
             </View>
           </View>
         </Modal>
-      </View>
+      </KeyboardAvoidingView>
     </View>
   );
 }

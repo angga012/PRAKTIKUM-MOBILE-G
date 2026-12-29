@@ -474,6 +474,25 @@ export function AlatProvider({ children }: PropsWithChildren) {
       alatListRef.current.map((item) => (item.id === id ? updated : item)),
     );
     broadcastAlatSync();
+
+    // Sinkronkan nama & gambar terbaru ke tabel terkait agar riwayat/ulasan tidak menampilkan data lama
+    void Promise.allSettled([
+      supabase
+        .from("pesanan_sewa")
+        .update({
+          alat_nama: updated.nama,
+          alat_gambar: updated.gambar,
+        })
+        .eq("alat_id", id),
+      supabase
+        .from("ulasan")
+        .update({ alat_nama: updated.nama })
+        .or(`alat_id.eq.${id},target_key.eq.alat-${id}`),
+      supabase
+        .from("pertanyaan")
+        .update({ alat_nama: updated.nama })
+        .or(`alat_id.eq.${id},target_key.eq.alat-${id}`),
+    ]);
   }
 
   async function deleteAlat(id: number) {

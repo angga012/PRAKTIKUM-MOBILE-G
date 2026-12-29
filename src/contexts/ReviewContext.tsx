@@ -3,12 +3,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PropsWithChildren,
 } from "react";
 import { AppState, Platform } from "react-native";
 
+import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
 import { readFastCache, writeFastCache } from "@/lib/fastCache";
@@ -240,12 +242,38 @@ function parseDetailRouteParams(
 
 export function ReviewProvider({ children }: PropsWithChildren) {
   const { isAdmin, session } = useAuth();
+  const { alatList } = useAlat();
   const { pushInAppNotification, sendRemoteNotificationToTarget } =
     useNotifications();
 
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [isLoadingReviews, setIsLoadingReviews] = useState(true);
+
+  const alatNameMap = useMemo(
+    () => new Map(alatList.map((item) => [item.id, item.nama])),
+    [alatList],
+  );
+
+  const resolvedReviews = useMemo(() => {
+    if (alatNameMap.size === 0) return reviews;
+    return reviews.map((rev) => {
+      if (rev.targetKey.startsWith("api-")) return rev;
+      const liveNama = alatNameMap.get(rev.alatId);
+      if (!liveNama || liveNama === rev.alatNama) return rev;
+      return { ...rev, alatNama: liveNama };
+    });
+  }, [alatNameMap, reviews]);
+
+  const resolvedQuestions = useMemo(() => {
+    if (alatNameMap.size === 0) return questions;
+    return questions.map((q) => {
+      if (q.targetKey.startsWith("api-")) return q;
+      const liveNama = alatNameMap.get(q.alatId);
+      if (!liveNama || liveNama === q.alatNama) return q;
+      return { ...q, alatNama: liveNama };
+    });
+  }, [alatNameMap, questions]);
 
   const reviewsRef = useRef<ReviewItem[]>([]);
   const questionsRef = useRef<QuestionItem[]>([]);
@@ -691,19 +719,21 @@ export function ReviewProvider({ children }: PropsWithChildren) {
 
   const getReviewsForTool = useCallback(
     (targetKey: string, _alatId: number, _alatNama: string): ReviewItem[] => {
-      return reviews.filter(
+      return resolvedReviews.filter(
         (r) =>
           r.targetKey === targetKey &&
           !r.id.startsWith("rev-1-") &&
           !r.id.startsWith("rev-2-"),
       );
     },
-    [reviews],
+    [resolvedReviews],
   );
 
   const getQuestionsForTool = useCallback(
     (targetKey: string, alatId: number, alatNama: string): QuestionItem[] => {
-      const toolStored = questions.filter((q) => q.targetKey === targetKey);
+      const toolStored = resolvedQuestions.filter(
+        (q) => q.targetKey === targetKey,
+      );
       const storedById = new Map(toolStored.map((q) => [q.id, q]));
 
       const customOnly = toolStored.filter(
@@ -734,20 +764,20 @@ export function ReviewProvider({ children }: PropsWithChildren) {
 
       return [...customOnly, ...defaults];
     },
-    [questions],
+    [resolvedQuestions],
   );
 
   const hasUserReviewedTool = useCallback(
     (targetKey: string, userEmail: string, userId?: string | null): boolean => {
       const normalizedEmail = userEmail.trim().toLowerCase();
-      return reviews.some((r) => {
+      return resolvedReviews.some((r) => {
         if (r.targetKey !== targetKey) return false;
         if (r.id.startsWith("rev-1-") || r.id.startsWith("rev-2-")) return false;
         if (userId && r.userId) return r.userId === userId;
         return r.authorEmail.trim().toLowerCase() === normalizedEmail;
       });
     },
-    [reviews],
+    [resolvedReviews],
   );
 
   const getAverageRating = useCallback(
@@ -1071,8 +1101,8 @@ export function ReviewProvider({ children }: PropsWithChildren) {
   return (
     <ReviewContext.Provider
       value={{
-        reviews,
-        questions,
+        reviews: resolvedReviews,
+        questions: resolvedQuestions,
         isLoadingReviews,
         refreshReviews,
         getReviewsForTool,
