@@ -512,10 +512,6 @@ export default function HomeScreen() {
                     >
                       <AlatCard
                         alat={alat}
-                        isLiked={isAlatLiked(alat.id)}
-                        onToggleLike={
-                          isAdmin ? undefined : () => void toggleAlatLike(alat.id)
-                        }
                         actionLabel={isAdmin ? "Detail" : "Sewa"}
                         onPress={() => handleDetail(alat.id)}
                       />
@@ -529,10 +525,6 @@ export default function HomeScreen() {
                     >
                       <AlatCard
                         alat={alat}
-                        isLiked={isApiToolLiked(raw.id)}
-                        onToggleLike={
-                          isAdmin ? undefined : () => void toggleApiToolLike(raw)
-                        }
                         actionLabel={isAdmin ? "Detail" : "Sewa"}
                         onPress={() => handleApiDetail(raw)}
                       />

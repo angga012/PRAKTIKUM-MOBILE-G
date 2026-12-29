@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   Alert,
   Linking,
@@ -172,6 +172,8 @@ export default function DetailScreen() {
 
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [activeSlide, setActiveSlide] = useState(0);
+  const [heroWidth, setHeroWidth] = useState(0);
+  const galleryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   useEffect(() => {
     if (
@@ -233,7 +235,7 @@ export default function DetailScreen() {
     return pesananList.filter((order) =>
       isApiItem
         ? order.alatId === null &&
-          order.alatNama.toLowerCase() === alat.nama.toLowerCase()
+        order.alatNama.toLowerCase() === alat.nama.toLowerCase()
         : order.alatId === alat.id,
     );
   }, [alat, isApiItem, pesananList]);
@@ -376,6 +378,16 @@ export default function DetailScreen() {
   const hariNum = Math.max(1, Number(hariText) || 1);
   const totalHarga = alat.hargaSewa * jumlahNum * hariNum;
   const activeView = GALLERY_VIEWS[activeSlide] ?? GALLERY_VIEWS[0];
+
+  function selectSlide(idx: number) {
+    setActiveSlide(idx);
+    if (heroWidth > 0) {
+      galleryScrollRef.current?.scrollTo({
+        x: idx * heroWidth,
+        animated: true,
+      });
+    }
+  }
   const topReview = reviews[0];
 
   const penyewaNama =
@@ -785,16 +797,51 @@ export default function DetailScreen() {
 
           {activeTab === "detail" && (
             <>
-              <View style={styles.heroCard}>
-                <Image
-                  source={{ uri: alat.gambar }}
-                  style={[
-                    styles.heroImage,
-                    activeSlide === 2 && styles.heroImageZoomed,
-                  ]}
-                  contentFit={activeView.contentFit}
-                  transition={200}
-                />
+              <View
+                style={styles.heroCard}
+                onLayout={(e) => {
+                  const nextW = e.nativeEvent.layout.width;
+                  if (nextW > 0 && nextW !== heroWidth) {
+                    setHeroWidth(nextW);
+                  }
+                }}
+              >
+                <ScrollView
+                  ref={galleryScrollRef}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  scrollEventThrottle={16}
+                  onMomentumScrollEnd={(e) => {
+                    if (heroWidth <= 0) return;
+                    const idx = Math.round(
+                      e.nativeEvent.contentOffset.x / heroWidth,
+                    );
+                    if (idx >= 0 && idx < GALLERY_VIEWS.length) {
+                      setActiveSlide(idx);
+                    }
+                  }}
+                >
+                  {GALLERY_VIEWS.map((view, idx) => (
+                    <View
+                      key={view.key}
+                      style={[
+                        styles.heroSlide,
+                        heroWidth > 0 && { width: heroWidth },
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: alat.gambar }}
+                        style={[
+                          styles.heroImage,
+                          idx === 2 && styles.heroImageZoomed,
+                        ]}
+                        contentFit={view.contentFit}
+                        transition={200}
+                      />
+                    </View>
+                  ))}
+                </ScrollView>
 
                 <View style={styles.dotsOverlay}>
                   {GALLERY_VIEWS.map((view, idx) => {
@@ -804,7 +851,7 @@ export default function DetailScreen() {
                         key={view.key}
                         accessibilityRole="button"
                         accessibilityLabel={`Tampilan ${view.label}`}
-                        onPress={() => setActiveSlide(idx)}
+                        onPress={() => selectSlide(idx)}
                         hitSlop={6}
                         style={[styles.dot, active && styles.dotActive]}
                       />
@@ -857,7 +904,7 @@ export default function DetailScreen() {
                         key={view.key}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
-                        onPress={() => setActiveSlide(idx)}
+                        onPress={() => selectSlide(idx)}
                         style={[
                           styles.thumbBox,
                           selected && styles.thumbBoxSelected,
@@ -1022,7 +1069,7 @@ export default function DetailScreen() {
                       style={({ pressed }) => [
                         styles.composeBtn,
                         (!newReviewText.trim() || isSavingReview) &&
-                          styles.buttonDisabled,
+                        styles.buttonDisabled,
                         pressed && styles.pressed,
                       ]}
                       disabled={!newReviewText.trim() || isSavingReview}
@@ -1051,7 +1098,7 @@ export default function DetailScreen() {
                     style={[
                       styles.starFilterText,
                       selectedStarFilter === null &&
-                        styles.starFilterTextActive,
+                      styles.starFilterTextActive,
                     ]}
                   >
                     Semua ({reviews.length})
@@ -1193,7 +1240,7 @@ export default function DetailScreen() {
                                     style={[
                                       styles.composeBtn,
                                       (!replyText.trim() || isSavingReply) &&
-                                        styles.buttonDisabled,
+                                      styles.buttonDisabled,
                                     ]}
                                   >
                                     <Text style={styles.composeBtnText}>
@@ -1361,9 +1408,9 @@ export default function DetailScreen() {
                     {(() => {
                       const roomAvatar = isAdmin
                         ? getAvatarForUser(
-                            activeAdminThread?.threadUserId,
-                            activeAdminThread?.threadUserEmail,
-                          )
+                          activeAdminThread?.threadUserId,
+                          activeAdminThread?.threadUserEmail,
+                        )
                         : adminAvatarUrl;
                       return (
                         <View style={styles.waHeaderAvatar}>
@@ -1377,8 +1424,8 @@ export default function DetailScreen() {
                             <Text style={styles.waHeaderAvatarText}>
                               {isAdmin
                                 ? getInitials(
-                                    activeAdminThread?.threadUserName ?? "U",
-                                  )
+                                  activeAdminThread?.threadUserName ?? "U",
+                                )
                                 : getInitials(adminDisplayName || "Admin Toko")}
                             </Text>
                           )}
@@ -1482,9 +1529,9 @@ export default function DetailScreen() {
                             msg.senderRole === "admin"
                               ? adminAvatarUrl
                               : getAvatarForUser(
-                                  msg.threadUserId,
-                                  msg.threadUserEmail,
-                                );
+                                msg.threadUserId,
+                                msg.threadUserEmail,
+                              );
                           const msgInitials = getInitials(
                             msg.senderRole === "admin"
                               ? adminDisplayName || "Admin"
@@ -1630,7 +1677,7 @@ export default function DetailScreen() {
                                         ]}
                                       >
                                         {typeof msg.latitude === "number" &&
-                                        typeof msg.longitude === "number"
+                                          typeof msg.longitude === "number"
                                           ? `${msg.latitude.toFixed(5)}, ${msg.longitude.toFixed(5)} • Buka Maps`
                                           : "Ketuk untuk buka Maps"}
                                       </Text>
@@ -1946,11 +1993,11 @@ export default function DetailScreen() {
                       style={({ pressed }) => [
                         styles.stepperBtnPlus,
                         alat.stok > 0 &&
-                          jumlahNum >= alat.stok &&
-                          styles.stepperBtnPlusDisabled,
+                        jumlahNum >= alat.stok &&
+                        styles.stepperBtnPlusDisabled,
                         pressed &&
-                          !(alat.stok > 0 && jumlahNum >= alat.stok) &&
-                          styles.pressed,
+                        !(alat.stok > 0 && jumlahNum >= alat.stok) &&
+                        styles.pressed,
                       ]}
                     >
                       <Ionicons name="add" size={20} color="#FFFFFF" />
@@ -1978,10 +2025,10 @@ export default function DetailScreen() {
                       style={({ pressed }) => [
                         styles.stepperBtnMinus,
                         (Number(hariText) || 1) <= 1 &&
-                          styles.stepperBtnDisabled,
+                        styles.stepperBtnDisabled,
                         pressed &&
-                          (Number(hariText) || 1) > 1 &&
-                          styles.pressed,
+                        (Number(hariText) || 1) > 1 &&
+                        styles.pressed,
                       ]}
                     >
                       <Ionicons
@@ -2221,6 +2268,10 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     position: "relative",
     marginBottom: 14,
+  },
+  heroSlide: {
+    width: "100%",
+    height: "100%",
   },
   heroImage: {
     width: "100%",
