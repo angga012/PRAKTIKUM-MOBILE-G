@@ -1,5 +1,4 @@
 import type { Session } from "@supabase/supabase-js";
-import * as SecureStore from "expo-secure-store";
 import {
   createContext,
   useCallback,
@@ -10,6 +9,8 @@ import {
 } from "react";
 import { AppState, Platform } from "react-native";
 
+import { readFastCache, writeFastCache } from "@/lib/fastCache";
+import { uploadMediaToSupabase } from "@/lib/mediaStorage";
 import { supabase } from "@/lib/supabase";
 
 export type UserRole = "admin" | "user";
@@ -47,41 +48,15 @@ const ADMIN_DEFAULT_PASS = "admin123";
 const AVATAR_CACHE_PREFIX = "user_avatar_v1_";
 
 async function readAvatarCache(userId: string): Promise<string | null> {
-  const key = `${AVATAR_CACHE_PREFIX}${userId}`;
-  try {
-    if (Platform.OS === "web") {
-      return typeof localStorage !== "undefined"
-        ? localStorage.getItem(key)
-        : null;
-    }
-    return await SecureStore.getItemAsync(key);
-  } catch {
-    return null;
-  }
+  return readFastCache(`${AVATAR_CACHE_PREFIX}${userId}`);
 }
 
-async function writeAvatarCache(
-  userId: string,
-  avatarUrl: string | null,
-): Promise<void> {
+function writeAvatarCache(userId: string, avatarUrl: string | null): void {
   const key = `${AVATAR_CACHE_PREFIX}${userId}`;
-  try {
-    if (Platform.OS === "web") {
-      if (typeof localStorage === "undefined") return;
-      if (avatarUrl) localStorage.setItem(key, avatarUrl);
-      else localStorage.removeItem(key);
-      return;
-    }
-    if (avatarUrl) {
-      if (avatarUrl.length <= 1800) {
-        await SecureStore.setItemAsync(key, avatarUrl);
-      }
-    } else {
-      await SecureStore.deleteItemAsync(key);
-    }
-  } catch {
-    // Abaikan kegagalan cache lokal
+  if (avatarUrl && avatarUrl.startsWith("data:") && avatarUrl.length > 4096) {
+    return;
   }
+  writeFastCache(key, avatarUrl);
 }
 
 function buildProfileFromSession(
@@ -366,8 +341,18 @@ export function AuthProvider({ children }: PropsWithChildren) {
         updates.alamatDetail !== undefined
           ? updates.alamatDetail.trim()
           : profile.alamatDetail;
-      const nextAvatarUrl =
+      const rawAvatarUrl =
         updates.avatarUrl !== undefined ? updates.avatarUrl : profile.avatarUrl;
+      const nextAvatarUrl =
+        rawAvatarUrl &&
+        !rawAvatarUrl.startsWith("http://") &&
+        !rawAvatarUrl.startsWith("https://")
+          ? await uploadMediaToSupabase(
+              rawAvatarUrl,
+              `avatars/${session.user.id}`,
+              "avatar.jpg",
+            )
+          : rawAvatarUrl;
 
       const nextProfile: UserProfile = {
         name: nextName,
@@ -382,7 +367,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
       // Update UI & local cache immediately
       setProfile(nextProfile);
-      await writeAvatarCache(session.user.id, nextAvatarUrl);
+      writeAvatarCache(session.user.id, nextAvatarUrl);
 
       // Keep JWT user_metadata compact: only store avatar_url in JWT if it's null or short URL
       const canStoreAvatarInJwt =
@@ -407,22 +392,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
         delete nextMeta.avatar_url;
       }
 
-      const { data: authData, error: authUpdateErr } =
-        await supabase.auth.updateUser({
-          data: nextMeta,
-        });
-      if (authUpdateErr) {
-        throw new Error(authUpdateErr.message);
-      }
-      if (authData.user) {
-        setSession((prev) =>
-          prev ? { ...prev, user: authData.user } : prev,
-        );
-      }
-
-      let { error: dbErr } = await supabase
-        .from("profiles")
-        .upsert(
+      const upsertProfileDb = async () => {
+        let { error: dbErr } = await supabase.from("profiles").upsert(
           {
             id: session.user.id,
             email: session.user.email ?? "",
@@ -439,10 +410,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
           { onConflict: "id" },
         );
 
-      if (dbErr && isMissingProfileColError(dbErr)) {
-        const legacyRes = await supabase
-          .from("profiles")
-          .upsert(
+        if (dbErr && isMissingProfileColError(dbErr)) {
+          const legacyRes = await supabase.from("profiles").upsert(
             {
               id: session.user.id,
               email: session.user.email ?? "",
@@ -454,9 +423,24 @@ export function AuthProvider({ children }: PropsWithChildren) {
             },
             { onConflict: "id" },
           );
-        dbErr = legacyRes.error;
-      }
+          dbErr = legacyRes.error;
+        }
+        return dbErr;
+      };
 
+      const [authRes, dbErr] = await Promise.all([
+        supabase.auth.updateUser({ data: nextMeta }),
+        upsertProfileDb(),
+      ]);
+
+      if (authRes.error) {
+        throw new Error(authRes.error.message);
+      }
+      if (authRes.data.user) {
+        setSession((prev) =>
+          prev ? { ...prev, user: authRes.data.user } : prev,
+        );
+      }
       if (dbErr) {
         throw new Error(dbErr.message);
       }

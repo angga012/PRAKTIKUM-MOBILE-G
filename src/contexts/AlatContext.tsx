@@ -1,4 +1,3 @@
-import * as SecureStore from "expo-secure-store";
 import {
   createContext,
   useCallback,
@@ -12,11 +11,14 @@ import { AppState, Platform } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
 import { daftarAlat } from "@/Data/alat";
+import { readFastCache, writeFastCache } from "@/lib/fastCache";
+import { uploadMediaToSupabase } from "@/lib/mediaStorage";
 import { supabase } from "@/lib/supabase";
 import type { Alat } from "@/Types/alat";
 
 const ALAT_STORAGE_KEY = "katalog_alat_v1";
 const ALAT_BROADCAST_CHANNEL = "sewa_alat_katalog_sync";
+const REFRESH_COOLDOWN_MS = 5000;
 
 function broadcastAlatSync() {
   if (Platform.OS !== "web" || typeof BroadcastChannel === "undefined") return;
@@ -45,7 +47,8 @@ type AlatContextValue = {
   alatList: Alat[];
   isLoadingAlat: boolean;
   alatError: string | null;
-  refreshAlat: () => Promise<void>;
+  refreshAlat: (force?: boolean) => Promise<void>;
+  adjustAlatStockLocal: (alatId: number, delta: number) => void;
   addAlat: (input: AlatInput) => Promise<void>;
   updateAlat: (id: number, input: AlatInput) => Promise<void>;
   deleteAlat: (id: number) => Promise<void>;
@@ -66,14 +69,17 @@ function mapRowToAlat(row: AlatRow): Alat {
   };
 }
 
+function stripLargeImagesForCache(items: Alat[]): Alat[] {
+  return items.map((item) =>
+    item.gambar.startsWith("data:") && item.gambar.length > 2048
+      ? { ...item, gambar: "" }
+      : item,
+  );
+}
+
 async function readStoredAlat(): Promise<Alat[] | null> {
   try {
-    const raw =
-      Platform.OS === "web"
-        ? typeof localStorage !== "undefined"
-          ? localStorage.getItem(ALAT_STORAGE_KEY)
-          : null
-        : await SecureStore.getItemAsync(ALAT_STORAGE_KEY);
+    const raw = await readFastCache(ALAT_STORAGE_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as Alat[]) : null;
@@ -82,16 +88,10 @@ async function readStoredAlat(): Promise<Alat[] | null> {
   }
 }
 
-async function saveStoredAlat(items: Alat[]): Promise<void> {
+function saveStoredAlat(items: Alat[]): void {
   try {
-    const serialized = JSON.stringify(items);
-    if (Platform.OS === "web") {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(ALAT_STORAGE_KEY, serialized);
-      }
-      return;
-    }
-    await SecureStore.setItemAsync(ALAT_STORAGE_KEY, serialized);
+    const compact = stripLargeImagesForCache(items);
+    writeFastCache(ALAT_STORAGE_KEY, JSON.stringify(compact));
   } catch {
     // Abaikan error penyimpanan lokal agar UI tetap responsif
   }
@@ -118,39 +118,76 @@ export function AlatProvider({ children }: PropsWithChildren) {
   const [isLoadingAlat, setIsLoadingAlat] = useState(true);
   const [alatError, setAlatError] = useState<string | null>(null);
   const alatListRef = useRef<Alat[]>(daftarAlat);
+  const lastFetchAtRef = useRef(0);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
 
-  const persistCache = useCallback(async (next: Alat[]) => {
+  const persistCache = useCallback((next: Alat[]) => {
     alatListRef.current = next;
     setAlatList(next);
-    await saveStoredAlat(next);
+    saveStoredAlat(next);
   }, []);
 
-  const refreshAlat = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from("alat")
-        .select("id, nama, kategori, harga_sewa, stok, deskripsi, gambar")
-        .order("id", { ascending: false });
+  const refreshAlat = useCallback(
+    async (force = false) => {
+      if (inFlightRefreshRef.current) {
+        return inFlightRefreshRef.current;
+      }
+      if (
+        !force &&
+        lastFetchAtRef.current > 0 &&
+        Date.now() - lastFetchAtRef.current < REFRESH_COOLDOWN_MS
+      ) {
+        return;
+      }
 
-      if (error) throw error;
+      const task = (async () => {
+        try {
+          const { data, error } = await supabase
+            .from("alat")
+            .select("id, nama, kategori, harga_sewa, stok, deskripsi, gambar")
+            .order("id", { ascending: false });
 
-      setAlatError(null);
-      const mapped = ((data ?? []) as AlatRow[]).map(mapRowToAlat);
-      await persistCache(mapped);
-    } catch (error: unknown) {
-      setAlatError(
-        formatSupabaseError(error, "Gagal mengambil katalog alat dari server.")
-          .message,
+          if (error) throw error;
+
+          lastFetchAtRef.current = Date.now();
+          setAlatError(null);
+          const mapped = ((data ?? []) as AlatRow[]).map(mapRowToAlat);
+          persistCache(mapped);
+        } catch (error: unknown) {
+          setAlatError(
+            formatSupabaseError(
+              error,
+              "Gagal mengambil katalog alat dari server.",
+            ).message,
+          );
+        } finally {
+          setIsLoadingAlat(false);
+          inFlightRefreshRef.current = null;
+        }
+      })();
+
+      inFlightRefreshRef.current = task;
+      return task;
+    },
+    [persistCache],
+  );
+
+  const adjustAlatStockLocal = useCallback(
+    (alatId: number, delta: number) => {
+      const next = alatListRef.current.map((item) =>
+        item.id === alatId
+          ? { ...item, stok: Math.max(0, item.stok + delta) }
+          : item,
       );
-    } finally {
-      setIsLoadingAlat(false);
-    }
-  }, [persistCache]);
+      persistCache(next);
+    },
+    [persistCache],
+  );
 
   useEffect(() => {
     let isMounted = true;
     void readStoredAlat().then((stored) => {
-      if (isMounted && stored && stored.length > 0) {
+      if (isMounted && stored && stored.length > 0 && lastFetchAtRef.current === 0) {
         alatListRef.current = stored;
         setAlatList(stored);
       }
@@ -161,7 +198,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    void refreshAlat();
+    void refreshAlat(true);
   }, [refreshAlat, session?.user.id]);
 
   useEffect(() => {
@@ -190,18 +227,18 @@ export function AlatProvider({ children }: PropsWithChildren) {
       if (payload.eventType === "DELETE") {
         const deletedId = Number(payload.old?.id);
         if (Number.isFinite(deletedId)) {
-          void persistCache(
+          persistCache(
             alatListRef.current.filter((item) => item.id !== deletedId),
           );
         } else {
-          void refreshAlat();
+          void refreshAlat(true);
         }
         return;
       }
 
       const row = payload.new as Partial<AlatRow>;
       if (!row || typeof row.id !== "number") {
-        void refreshAlat();
+        void refreshAlat(true);
         return;
       }
 
@@ -210,13 +247,10 @@ export function AlatProvider({ children }: PropsWithChildren) {
         mapped,
         ...alatListRef.current.filter((item) => item.id !== mapped.id),
       ].sort((a, b) => b.id - a.id);
-      void persistCache(next);
+      persistCache(next);
     };
 
     const setupChannel = async () => {
-      if (session?.access_token) {
-        await supabase.realtime.setAuth(session.access_token);
-      }
       if (isCancelled) return;
 
       activeChannel = supabase
@@ -237,7 +271,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
         .subscribe((status) => {
           isRealtimeSubscribed = status === "SUBSCRIBED";
           if (status === "SUBSCRIBED") {
-            void refreshAlat();
+            void refreshAlat(false);
           }
         });
     };
@@ -247,7 +281,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     const appStateSub = AppState.addEventListener("change", (state) => {
       appStateCurrent = state;
       if (state === "active") {
-        void refreshAlat();
+        void refreshAlat(false);
       }
     });
 
@@ -256,7 +290,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
         typeof document !== "undefined" &&
         document.visibilityState === "visible"
       ) {
-        void refreshAlat();
+        void refreshAlat(false);
       }
     };
 
@@ -264,7 +298,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     if (Platform.OS === "web" && typeof BroadcastChannel !== "undefined") {
       bc = new BroadcastChannel(ALAT_BROADCAST_CHANNEL);
       bc.onmessage = () => {
-        void refreshAlat();
+        void refreshAlat(true);
       };
     }
 
@@ -275,12 +309,12 @@ export function AlatProvider({ children }: PropsWithChildren) {
     let lastFallbackSync = Date.now();
     const fallbackTimer = setInterval(() => {
       if (!isForeground()) return;
-      const intervalMs = isRealtimeSubscribed ? 12000 : 3500;
+      const intervalMs = isRealtimeSubscribed ? 30000 : 5000;
       if (Date.now() - lastFallbackSync >= intervalMs) {
         lastFallbackSync = Date.now();
-        void refreshAlat();
+        void refreshAlat(false);
       }
-    }, 3500);
+    }, 5000);
 
     return () => {
       isCancelled = true;
@@ -294,9 +328,15 @@ export function AlatProvider({ children }: PropsWithChildren) {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
     };
-  }, [persistCache, refreshAlat, session?.access_token, session?.user.id]);
+  }, [persistCache, refreshAlat, session?.user.id]);
 
   async function addAlat(input: AlatInput) {
+    const gambarUrl = await uploadMediaToSupabase(
+      input.gambar,
+      "alat",
+      `${input.nama}.jpg`,
+    );
+
     const { data, error } = await supabase
       .from("alat")
       .insert({
@@ -305,7 +345,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
         harga_sewa: input.hargaSewa,
         stok: input.stok,
         deskripsi: input.deskripsi,
-        gambar: input.gambar,
+        gambar: gambarUrl,
       })
       .select("id, nama, kategori, harga_sewa, stok, deskripsi, gambar")
       .single();
@@ -318,7 +358,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     }
 
     const created = mapRowToAlat(data as AlatRow);
-    await persistCache([
+    persistCache([
       created,
       ...alatListRef.current.filter((item) => item.id !== created.id),
     ]);
@@ -326,6 +366,12 @@ export function AlatProvider({ children }: PropsWithChildren) {
   }
 
   async function updateAlat(id: number, input: AlatInput) {
+    const gambarUrl = await uploadMediaToSupabase(
+      input.gambar,
+      "alat",
+      `${input.nama}.jpg`,
+    );
+
     const { data, error } = await supabase
       .from("alat")
       .update({
@@ -334,7 +380,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
         harga_sewa: input.hargaSewa,
         stok: input.stok,
         deskripsi: input.deskripsi,
-        gambar: input.gambar,
+        gambar: gambarUrl,
       })
       .eq("id", id)
       .select("id, nama, kategori, harga_sewa, stok, deskripsi, gambar")
@@ -348,7 +394,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
     }
 
     const updated = mapRowToAlat(data as AlatRow);
-    await persistCache(
+    persistCache(
       alatListRef.current.map((item) => (item.id === id ? updated : item)),
     );
     broadcastAlatSync();
@@ -364,7 +410,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
       );
     }
 
-    await persistCache(alatListRef.current.filter((item) => item.id !== id));
+    persistCache(alatListRef.current.filter((item) => item.id !== id));
     broadcastAlatSync();
   }
 
@@ -378,7 +424,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
       );
     }
 
-    await persistCache([]);
+    persistCache([]);
     broadcastAlatSync();
   }
 
@@ -389,6 +435,7 @@ export function AlatProvider({ children }: PropsWithChildren) {
         isLoadingAlat,
         alatError,
         refreshAlat,
+        adjustAlatStockLocal,
         addAlat,
         updateAlat,
         deleteAlat,

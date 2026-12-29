@@ -1,6 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Notifications from "expo-notifications";
-import * as SecureStore from "expo-secure-store";
 import {
   createContext,
   useCallback,
@@ -11,15 +10,18 @@ import {
   useState,
   type PropsWithChildren,
 } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/contexts/AuthContexts";
+import { readFastCache, writeFastCache } from "@/lib/fastCache";
 import {
   registerForPushNotificationsAsync,
   resolveNotificationRoute,
   sendImmediateLocalNotification,
+  sendRemotePushNotificationsBatch,
 } from "@/lib/notifications";
+import { supabase } from "@/lib/supabase";
 
 const INBOX_STORAGE_PREFIX = "app_notifications_v1_";
 const MAX_INBOX_ITEMS = 40;
@@ -44,6 +46,29 @@ export type PushInAppNotificationInput = {
   route?: string;
   params?: Record<string, string>;
   sendLocalPush?: boolean;
+  persistRemote?: boolean;
+};
+
+export type RemoteTargetNotificationInput = {
+  targetRole?: "admin" | "user";
+  targetUserId?: string | null;
+  targetEmail?: string | null;
+  type: AppNotificationType;
+  title: string;
+  body: string;
+  route?: string;
+  params?: Record<string, string>;
+};
+
+type RemoteNotificationRow = {
+  id: string;
+  type: AppNotificationType;
+  title: string;
+  body: string;
+  route: string | null;
+  params: Record<string, string> | null;
+  is_read: boolean;
+  created_at: string;
 };
 
 type NotificationContextValue = {
@@ -57,6 +82,9 @@ type NotificationContextValue = {
   unreadCount: number;
   registerPushToken: () => Promise<void>;
   pushInAppNotification: (input: PushInAppNotificationInput) => Promise<void>;
+  sendRemoteNotificationToTarget: (
+    input: RemoteTargetNotificationInput,
+  ) => Promise<void>;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   clearInbox: () => Promise<void>;
@@ -70,17 +98,39 @@ function sanitizeStorageKey(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
 
+function formatInboxTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function mapRemoteRowToItem(row: RemoteNotificationRow): AppNotificationItem {
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    body: row.body,
+    route: row.route ?? undefined,
+    params: row.params ?? undefined,
+    createdAt: formatInboxTime(row.created_at),
+    read: Boolean(row.is_read),
+  };
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
 async function readStoredInbox(
   storageKey: string,
 ): Promise<AppNotificationItem[]> {
   try {
-    const raw =
-      Platform.OS === "web"
-        ? typeof localStorage !== "undefined"
-          ? localStorage.getItem(storageKey)
-          : null
-        : await SecureStore.getItemAsync(storageKey);
-
+    const raw = await readFastCache(storageKey);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -96,19 +146,12 @@ async function readStoredInbox(
   }
 }
 
-async function saveStoredInbox(
+function saveStoredInbox(
   storageKey: string,
   items: AppNotificationItem[],
-): Promise<void> {
+): void {
   try {
-    const serialized = JSON.stringify(items);
-    if (Platform.OS === "web") {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(storageKey, serialized);
-      }
-      return;
-    }
-    await SecureStore.setItemAsync(storageKey, serialized);
+    writeFastCache(storageKey, JSON.stringify(items));
   } catch {
     // Abaikan kegagalan storage agar notifikasi tetap berjalan
   }
@@ -288,7 +331,7 @@ function IncomingNotificationToast({
 }
 
 export function NotificationProvider({ children }: PropsWithChildren) {
-  const { isLoading, session } = useAuth();
+  const { isAdmin, isLoading, session } = useAuth();
   const isAuthenticated = session !== null;
   const userKey = session?.user.id || session?.user.email || "guest";
   const storageKey = `${INBOX_STORAGE_PREFIX}${sanitizeStorageKey(userKey)}`;
@@ -305,6 +348,9 @@ export function NotificationProvider({ children }: PropsWithChildren) {
   > | null>(null);
   const [inbox, setInbox] = useState<AppNotificationItem[]>([]);
   const inboxRef = useRef<AppNotificationItem[]>([]);
+  const seenRemoteIdsRef = useRef<Set<string>>(new Set());
+  const hasLoadedRemoteInboxRef = useRef(false);
+  const recentNotificationKeysRef = useRef<Map<string, number>>(new Map());
   const [activeToast, setActiveToast] = useState<AppNotificationItem | null>(
     null,
   );
@@ -332,10 +378,10 @@ export function NotificationProvider({ children }: PropsWithChildren) {
   }, []);
 
   const persistInbox = useCallback(
-    async (next: AppNotificationItem[]) => {
+    (next: AppNotificationItem[]) => {
       inboxRef.current = next;
       setInbox(next);
-      await saveStoredInbox(storageKey, next);
+      saveStoredInbox(storageKey, next);
     },
     [storageKey],
   );
@@ -364,6 +410,37 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     void registerPushToken();
   }, [registerPushToken]);
 
+  // Sinkronkan Expo Push Token ke tabel profiles agar HP lain dapat mengirim push ke perangkat ini
+  useEffect(() => {
+    if (!session?.user.id || !expoPushToken) return;
+    void supabase
+      .from("profiles")
+      .update({ expo_push_token: expoPushToken })
+      .eq("id", session.user.id)
+      .then(() => undefined, () => undefined);
+  }, [expoPushToken, session?.user.id]);
+
+  const isDuplicateRecentNotification = useCallback(
+    (title: string, body: string): boolean => {
+      const key = `${title}::${body}`;
+      const now = Date.now();
+      const prev = recentNotificationKeysRef.current.get(key);
+      if (prev && now - prev < 8000) {
+        return true;
+      }
+      recentNotificationKeysRef.current.set(key, now);
+      if (recentNotificationKeysRef.current.size > 40) {
+        for (const [k, ts] of recentNotificationKeysRef.current.entries()) {
+          if (now - ts >= 8000) {
+            recentNotificationKeysRef.current.delete(k);
+          }
+        }
+      }
+      return false;
+    },
+    [],
+  );
+
   const showToastBanner = useCallback((item: AppNotificationItem) => {
     setActiveToast(item);
     if (toastTimerRef.current) {
@@ -374,8 +451,29 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     }, 3600);
   }, []);
 
+  const triggerLocalPushSafely = useCallback((input: {
+    title: string;
+    body: string;
+    route?: string;
+    params?: Record<string, string>;
+  }) => {
+    if (Platform.OS === "web") return;
+    void sendImmediateLocalNotification({
+      title: input.title,
+      body: input.body,
+      data: {
+        ...(input.route ? { route: input.route } : {}),
+        ...(input.params ?? {}),
+      },
+    }).catch(() => undefined);
+  }, []);
+
   const pushInAppNotification = useCallback(
     async (input: PushInAppNotificationInput) => {
+      if (isDuplicateRecentNotification(input.title, input.body)) {
+        return;
+      }
+
       const newItem: AppNotificationItem = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         type: input.type,
@@ -391,12 +489,191 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       };
 
       const nextInbox = [newItem, ...inboxRef.current].slice(0, MAX_INBOX_ITEMS);
-      await persistInbox(nextInbox);
+      // Tampilkan toast & simpan ke state langsung tanpa menunggu penulisan disk
+      persistInbox(nextInbox);
+      showToastBanner(newItem);
 
-      let sentOsNotification = false;
-      if (input.sendLocalPush !== false && Platform.OS !== "web") {
-        try {
-          await sendImmediateLocalNotification({
+      if (input.sendLocalPush !== false) {
+        triggerLocalPushSafely(input);
+      }
+
+      if (input.persistRemote && session?.user.id) {
+        void supabase
+          .from("notifikasi")
+          .insert({
+            user_id: session.user.id,
+            type: input.type,
+            title: input.title,
+            body: input.body,
+            route: input.route ?? null,
+            params: input.params ?? null,
+          })
+          .then(() => undefined, () => undefined);
+      }
+    },
+    [persistInbox, session?.user.id, showToastBanner, triggerLocalPushSafely],
+  );
+
+  // Sinkronisasi inbox notifikasi antar device lewat tabel public.notifikasi + Realtime
+  useEffect(() => {
+    seenRemoteIdsRef.current = new Set();
+    hasLoadedRemoteInboxRef.current = false;
+    if (!session?.user.id) return;
+
+    const userId = session.user.id;
+    let isCancelled = false;
+
+    const syncRemoteInbox = async () => {
+      try {
+        const { data, error } = await supabase
+          .from("notifikasi")
+          .select("id, type, title, body, route, params, is_read, created_at")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(MAX_INBOX_ITEMS);
+
+        if (isCancelled || error || !Array.isArray(data)) return;
+
+        const remoteItems = (data as RemoteNotificationRow[]).map(
+          mapRemoteRowToItem,
+        );
+        const remoteIdSet = new Set(remoteItems.map((item) => item.id));
+
+        if (hasLoadedRemoteInboxRef.current) {
+          for (const item of remoteItems) {
+            if (
+              !seenRemoteIdsRef.current.has(item.id) &&
+              !item.read &&
+              !isDuplicateRecentNotification(item.title, item.body)
+            ) {
+              showToastBanner(item);
+              triggerLocalPushSafely(item);
+            }
+          }
+        }
+
+        for (const id of remoteIdSet) {
+          seenRemoteIdsRef.current.add(id);
+        }
+        hasLoadedRemoteInboxRef.current = true;
+
+        const localOnly = inboxRef.current.filter(
+          (item) => !isUuid(item.id) && !remoteIdSet.has(item.id),
+        );
+        const merged = [...remoteItems, ...localOnly].slice(0, MAX_INBOX_ITEMS);
+        persistInbox(merged);
+      } catch {
+        // Abaikan jika tabel notifikasi belum siap
+      }
+    };
+
+    void syncRemoteInbox();
+
+    const channel = supabase
+      .channel(`notifikasi-realtime-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifikasi",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          const row = payload.new as Partial<RemoteNotificationRow>;
+          if (!row || typeof row.id !== "string") return;
+          if (seenRemoteIdsRef.current.has(row.id)) return;
+          seenRemoteIdsRef.current.add(row.id);
+
+          const mapped = mapRemoteRowToItem(row as RemoteNotificationRow);
+          const next = [
+            mapped,
+            ...inboxRef.current.filter((item) => item.id !== mapped.id),
+          ].slice(0, MAX_INBOX_ITEMS);
+          persistInbox(next);
+          if (!isDuplicateRecentNotification(mapped.title, mapped.body)) {
+            showToastBanner(mapped);
+            triggerLocalPushSafely(mapped);
+          }
+        },
+      )
+      .subscribe();
+
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        void syncRemoteInbox();
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+      void supabase.removeChannel(channel);
+      appStateSub.remove();
+    };
+  }, [persistInbox, session?.user.id, showToastBanner, triggerLocalPushSafely]);
+
+  const sendRemoteNotificationToTarget = useCallback(
+    async (input: RemoteTargetNotificationInput) => {
+      if (!session?.user.id) return;
+
+      const targetRole = input.targetRole ?? (isAdmin ? "user" : "admin");
+      const targetUserId = input.targetUserId ?? null;
+      const targetEmail = input.targetEmail?.trim().toLowerCase() ?? null;
+
+      try {
+        const { data, error } = await supabase.rpc(
+          "create_notification_for_target",
+          {
+            p_target_role: targetRole,
+            p_target_user_id: targetUserId,
+            p_target_email: targetEmail,
+            p_type: input.type,
+            p_title: input.title,
+            p_body: input.body,
+            p_route: input.route ?? null,
+            p_params: input.params ?? null,
+          },
+        );
+
+        let tokens: string[] = [];
+        if (!error && Array.isArray(data)) {
+          tokens = data
+            .map((row: { expo_push_token?: string | null }) =>
+              typeof row?.expo_push_token === "string"
+                ? row.expo_push_token
+                : "",
+            )
+            .filter(Boolean);
+        } else {
+          // Fallback jika RPC belum terpasang di Supabase: lookup token dari profiles
+          let query = supabase
+            .from("profiles")
+            .select("id, expo_push_token")
+            .neq("id", session.user.id);
+
+          if (targetRole === "admin") {
+            query = query.or("role.eq.admin,email.ilike.admin@sewaalat.com");
+          } else if (targetUserId) {
+            query = query.eq("id", targetUserId);
+          } else if (targetEmail) {
+            query = query.ilike("email", targetEmail);
+          }
+
+          const fallbackRes = await query;
+          if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
+            tokens = fallbackRes.data
+              .map((row: { expo_push_token?: string | null }) =>
+                typeof row?.expo_push_token === "string"
+                  ? row.expo_push_token
+                  : "",
+              )
+              .filter(Boolean);
+          }
+        }
+
+        if (tokens.length > 0) {
+          await sendRemotePushNotificationsBatch({
+            tokens,
             title: input.title,
             body: input.body,
             data: {
@@ -404,17 +681,12 @@ export function NotificationProvider({ children }: PropsWithChildren) {
               ...(input.params ?? {}),
             },
           });
-          sentOsNotification = true;
-        } catch {
-          // Fallback ke toast dalam aplikasi jika izin notifikasi OS belum diberikan
         }
-      }
-
-      if (!sentOsNotification) {
-        showToastBanner(newItem);
+      } catch {
+        // Abaikan error push remote agar alur chat/sewa tidak terganggu
       }
     },
-    [persistInbox, showToastBanner],
+    [isAdmin, session?.user.id],
   );
 
   const markAsRead = useCallback(
@@ -422,19 +694,42 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       const next = inboxRef.current.map((item) =>
         item.id === id ? { ...item, read: true } : item,
       );
-      await persistInbox(next);
+      persistInbox(next);
+      if (session?.user.id && isUuid(id)) {
+        void supabase
+          .from("notifikasi")
+          .update({ is_read: true })
+          .eq("id", id)
+          .eq("user_id", session.user.id)
+          .then(() => undefined, () => undefined);
+      }
     },
-    [persistInbox],
+    [persistInbox, session?.user.id],
   );
 
   const markAllAsRead = useCallback(async () => {
     const next = inboxRef.current.map((item) => ({ ...item, read: true }));
-    await persistInbox(next);
-  }, [persistInbox]);
+    persistInbox(next);
+    if (session?.user.id) {
+      void supabase
+        .from("notifikasi")
+        .update({ is_read: true })
+        .eq("user_id", session.user.id)
+        .eq("is_read", false)
+        .then(() => undefined, () => undefined);
+    }
+  }, [persistInbox, session?.user.id]);
 
   const clearInbox = useCallback(async () => {
-    await persistInbox([]);
-  }, [persistInbox]);
+    persistInbox([]);
+    if (session?.user.id) {
+      void supabase
+        .from("notifikasi")
+        .delete()
+        .eq("user_id", session.user.id)
+        .then(() => undefined, () => undefined);
+    }
+  }, [persistInbox, session?.user.id]);
 
   const handleToastPress = useCallback(
     (item: AppNotificationItem) => {
@@ -468,6 +763,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         unreadCount,
         registerPushToken,
         pushInAppNotification,
+        sendRemoteNotificationToTarget,
         markAsRead,
         markAllAsRead,
         clearInbox,

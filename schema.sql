@@ -26,6 +26,7 @@ create table if not exists public.profiles (
   kelurahan text not null default '',
   alamat_detail text not null default '',
   avatar_url text,
+  expo_push_token text,
   role text not null default 'user' check (role in ('admin', 'user')),
   created_at timestamptz not null default now()
 );
@@ -79,6 +80,12 @@ begin
     where table_schema = 'public' and table_name = 'profiles' and column_name = 'avatar_url'
   ) then
     alter table public.profiles add column avatar_url text;
+  end if;
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'profiles' and column_name = 'expo_push_token'
+  ) then
+    alter table public.profiles add column expo_push_token text;
   end if;
   if not exists (
     select 1 from information_schema.columns
@@ -211,9 +218,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'profiles' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'profiles' and c.relreplident <> 'd'
   ) then
-    alter table public.profiles replica identity full;
+    alter table public.profiles replica identity default;
   end if;
 
   if not exists (
@@ -275,9 +282,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'alat' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'alat' and c.relreplident <> 'd'
   ) then
-    alter table public.alat replica identity full;
+    alter table public.alat replica identity default;
   end if;
 
   if not exists (
@@ -311,6 +318,12 @@ create table if not exists public.pesanan_sewa (
     check (status in ('Menunggu Verifikasi', 'Disewa', 'Selesai', 'Ditolak')),
   created_at timestamptz not null default now()
 );
+
+create index if not exists idx_pesanan_sewa_user_alat
+  on public.pesanan_sewa (user_id, alat_id);
+
+create index if not exists idx_pesanan_sewa_email_lower
+  on public.pesanan_sewa (lower(penyewa_email));
 
 -- Trigger Otomatis Kurangi & Kembalikan Stok Alat Saat Pesanan Dibuat / Ditolak / Selesai
 create or replace function public.check_alat_stock_before_pesanan()
@@ -449,9 +462,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'pesanan_sewa' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'pesanan_sewa' and c.relreplident <> 'd'
   ) then
-    alter table public.pesanan_sewa replica identity full;
+    alter table public.pesanan_sewa replica identity default;
   end if;
 
   if not exists (
@@ -512,9 +525,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'pengaturan_pembayaran' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'pengaturan_pembayaran' and c.relreplident <> 'd'
   ) then
-    alter table public.pengaturan_pembayaran replica identity full;
+    alter table public.pengaturan_pembayaran replica identity default;
   end if;
 
   if not exists (
@@ -572,9 +585,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'favorit' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'favorit' and c.relreplident <> 'd'
   ) then
-    alter table public.favorit replica identity full;
+    alter table public.favorit replica identity default;
   end if;
 
   if not exists (
@@ -604,6 +617,82 @@ create table if not exists public.notifikasi (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_notifikasi_user_created
+  on public.notifikasi (user_id, created_at desc);
+
+-- RPC aman untuk mengirim notifikasi ke admin atau user target dan mengambil expo_push_token
+create or replace function public.create_notification_for_target(
+  p_target_role text,
+  p_target_user_id uuid,
+  p_target_email text,
+  p_type text,
+  p_title text,
+  p_body text,
+  p_route text default null,
+  p_params jsonb default null
+)
+returns table (recipient_user_id uuid, expo_push_token text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_id uuid := auth.uid();
+  clean_type text := case when p_type in ('like', 'rent', 'system') then p_type else 'system' end;
+begin
+  if caller_id is null then
+    return;
+  end if;
+
+  if p_target_role = 'admin' then
+    return query
+    with targets as (
+      select p.id, p.expo_push_token
+      from public.profiles p
+      where (p.role = 'admin' or lower(p.email) = 'admin@sewaalat.com')
+        and p.id <> caller_id
+    ),
+    inserted as (
+      insert into public.notifikasi (user_id, type, title, body, route, params)
+      select t.id, clean_type, p_title, p_body, p_route, p_params
+      from targets t
+    )
+    select t.id, t.expo_push_token
+    from targets t
+    where nullif(trim(coalesce(t.expo_push_token, '')), '') is not null;
+    return;
+  end if;
+
+  if public.is_admin() then
+    return query
+    with targets as (
+      select p.id, p.expo_push_token
+      from public.profiles p
+      where p.id <> caller_id
+        and (
+          (p_target_user_id is not null and p.id = p_target_user_id)
+          or (
+            p_target_user_id is null
+            and nullif(trim(coalesce(p_target_email, '')), '') is not null
+            and lower(p.email) = lower(trim(p_target_email))
+          )
+        )
+    ),
+    inserted as (
+      insert into public.notifikasi (user_id, type, title, body, route, params)
+      select t.id, clean_type, p_title, p_body, p_route, p_params
+      from targets t
+    )
+    select t.id, t.expo_push_token
+    from targets t
+    where nullif(trim(coalesce(t.expo_push_token, '')), '') is not null;
+    return;
+  end if;
+end;
+$$;
+
+grant execute on function public.create_notification_for_target(text, uuid, text, text, text, text, text, jsonb) to authenticated;
+
 do $$
 begin
   if exists (
@@ -629,9 +718,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'notifikasi' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'notifikasi' and c.relreplident <> 'd'
   ) then
-    alter table public.notifikasi replica identity full;
+    alter table public.notifikasi replica identity default;
   end if;
 
   if not exists (
@@ -693,6 +782,9 @@ create unique index if not exists ulasan_unique_user_per_tool
 create unique index if not exists ulasan_unique_email_per_tool
   on public.ulasan (target_key, lower(author_email));
 
+create index if not exists idx_ulasan_target_created
+  on public.ulasan (target_key, created_at desc);
+
 do $$
 begin
   if exists (
@@ -750,9 +842,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'ulasan' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'ulasan' and c.relreplident <> 'd'
   ) then
-    alter table public.ulasan replica identity full;
+    alter table public.ulasan replica identity default;
   end if;
 
   if not exists (
@@ -783,6 +875,9 @@ create table if not exists public.pertanyaan (
   admin_answer_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+create index if not exists idx_pertanyaan_target_created
+  on public.pertanyaan (target_key, created_at desc);
 
 do $$
 begin
@@ -835,9 +930,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'pertanyaan' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'pertanyaan' and c.relreplident <> 'd'
   ) then
-    alter table public.pertanyaan replica identity full;
+    alter table public.pertanyaan replica identity default;
   end if;
 
   if not exists (
@@ -973,9 +1068,9 @@ begin
   if exists (
     select 1 from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = 'chat_pesan' and c.relreplident <> 'f'
+    where n.nspname = 'public' and c.relname = 'chat_pesan' and c.relreplident <> 'd'
   ) then
-    alter table public.chat_pesan replica identity full;
+    alter table public.chat_pesan replica identity default;
   end if;
 
   if not exists (
@@ -1066,5 +1161,55 @@ where public.profiles.email is distinct from excluded.email
    or (nullif(public.profiles.kelurahan, '') is null and nullif(excluded.kelurahan, '') is not null)
    or (nullif(public.profiles.alamat_detail, '') is null and nullif(excluded.alamat_detail, '') is not null)
    or (public.profiles.avatar_url is null and excluded.avatar_url is not null);
+
+commit;
+
+-- =========================================================
+-- 11. BUCKET SUPABASE STORAGE UNTUK GAMBAR & LAMPIRAN RINGAN
+-- =========================================================
+begin;
+
+do $$
+begin
+  insert into storage.buckets (id, name, public, file_size_limit)
+  values ('media', 'media', true, 5242880)
+  on conflict (id) do update
+  set public = true,
+      file_size_limit = 5242880;
+exception
+  when insufficient_privilege then
+    raise notice 'Lewati pembuatan bucket storage.buckets (buat bucket public "media" secara manual jika diperlukan).';
+end $$;
+
+do $$
+begin
+  drop policy if exists "Media publik dapat dibaca" on storage.objects;
+  create policy "Media publik dapat dibaca"
+    on storage.objects for select
+    to anon, authenticated
+    using (bucket_id = 'media');
+
+  drop policy if exists "Authenticated upload media" on storage.objects;
+  create policy "Authenticated upload media"
+    on storage.objects for insert
+    to authenticated
+    with check (bucket_id = 'media');
+
+  drop policy if exists "Authenticated update delete media" on storage.objects;
+  create policy "Authenticated update delete media"
+    on storage.objects for update
+    to authenticated
+    using (bucket_id = 'media')
+    with check (bucket_id = 'media');
+
+  drop policy if exists "Authenticated delete media" on storage.objects;
+  create policy "Authenticated delete media"
+    on storage.objects for delete
+    to authenticated
+    using (bucket_id = 'media');
+exception
+  when insufficient_privilege then
+    raise notice 'Lewati policy storage.objects (atur policy bucket "media" di menu Storage jika diperlukan).';
+end $$;
 
 commit;

@@ -1,4 +1,3 @@
-import * as SecureStore from "expo-secure-store";
 import {
   createContext,
   useCallback,
@@ -12,13 +11,14 @@ import { AppState, Platform } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
+import { readFastCache, writeFastCache } from "@/lib/fastCache";
 import { supabase } from "@/lib/supabase";
 
 const REVIEWS_STORAGE_KEY = "ulasan_alat_v1";
 const QUESTIONS_STORAGE_KEY = "pertanyaan_alat_v1";
 const BROADCAST_CHANNEL_NAME = "sewa_alat_reviews_sync";
-const SECURE_CHUNK_SIZE = 1500;
-const SECURE_CHUNK_MARKER = "chunks:v1:";
+const REFRESH_COOLDOWN_MS = 5000;
+const REVIEWS_FETCH_LIMIT = 200;
 
 export type ReviewItem = {
   id: string;
@@ -111,7 +111,7 @@ type ReviewContextValue = {
   reviews: ReviewItem[];
   questions: QuestionItem[];
   isLoadingReviews: boolean;
-  refreshReviews: () => Promise<void>;
+  refreshReviews: (force?: boolean) => Promise<void>;
   getReviewsForTool: (targetKey: string, alatId: number, alatNama: string) => ReviewItem[];
   hasUserReviewedTool: (
     targetKey: string,
@@ -217,59 +217,6 @@ function isMissingTableError(error: unknown): boolean {
   );
 }
 
-function splitIntoChunks(value: string): string[] {
-  const chunks: string[] = [];
-  for (let i = 0; i < value.length; i += SECURE_CHUNK_SIZE) {
-    chunks.push(value.slice(i, i + SECURE_CHUNK_SIZE));
-  }
-  return chunks.length > 0 ? chunks : [""];
-}
-
-async function readChunkedStorage(key: string): Promise<string | null> {
-  try {
-    if (Platform.OS === "web") {
-      return typeof localStorage !== "undefined"
-        ? localStorage.getItem(key)
-        : null;
-    }
-    const raw = await SecureStore.getItemAsync(key);
-    if (!raw) return null;
-    if (!raw.startsWith(SECURE_CHUNK_MARKER)) return raw;
-
-    const count = Number(raw.slice(SECURE_CHUNK_MARKER.length));
-    if (!Number.isSafeInteger(count) || count < 1 || count > 128) return null;
-    const parts = await Promise.all(
-      Array.from({ length: count }, (_, idx) =>
-        SecureStore.getItemAsync(`${key}.chunk.${idx}`),
-      ),
-    );
-    if (parts.some((p) => p === null)) return null;
-    return parts.join("");
-  } catch {
-    return null;
-  }
-}
-
-async function writeChunkedStorage(key: string, value: string): Promise<void> {
-  try {
-    if (Platform.OS === "web") {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(key, value);
-      }
-      return;
-    }
-    const chunks = splitIntoChunks(value);
-    await Promise.all(
-      chunks.map((chunk, idx) =>
-        SecureStore.setItemAsync(`${key}.chunk.${idx}`, chunk),
-      ),
-    );
-    await SecureStore.setItemAsync(key, `${SECURE_CHUNK_MARKER}${chunks.length}`);
-  } catch {
-    // Abaikan kegagalan storage agar UI tetap responsif
-  }
-}
-
 function postBroadcastSync(kind: "reviews" | "questions"): void {
   if (Platform.OS !== "web" || typeof BroadcastChannel === "undefined") return;
   try {
@@ -293,7 +240,8 @@ function parseDetailRouteParams(
 
 export function ReviewProvider({ children }: PropsWithChildren) {
   const { isAdmin, session } = useAuth();
-  const { pushInAppNotification } = useNotifications();
+  const { pushInAppNotification, sendRemoteNotificationToTarget } =
+    useNotifications();
 
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
@@ -302,17 +250,19 @@ export function ReviewProvider({ children }: PropsWithChildren) {
   const reviewsRef = useRef<ReviewItem[]>([]);
   const questionsRef = useRef<QuestionItem[]>([]);
   const hasLoadedRemoteRef = useRef(false);
+  const lastFetchAtRef = useRef(0);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
 
-  const persistReviews = useCallback(async (next: ReviewItem[]) => {
+  const persistReviews = useCallback((next: ReviewItem[]) => {
     reviewsRef.current = next;
     setReviews(next);
-    await writeChunkedStorage(REVIEWS_STORAGE_KEY, JSON.stringify(next));
+    writeFastCache(REVIEWS_STORAGE_KEY, JSON.stringify(next.slice(0, 80)));
   }, []);
 
-  const persistQuestions = useCallback(async (next: QuestionItem[]) => {
+  const persistQuestions = useCallback((next: QuestionItem[]) => {
     questionsRef.current = next;
     setQuestions(next);
-    await writeChunkedStorage(QUESTIONS_STORAGE_KEY, JSON.stringify(next));
+    writeFastCache(QUESTIONS_STORAGE_KEY, JSON.stringify(next.slice(0, 80)));
   }, []);
 
   const notifyRealtimeReviewChanges = useCallback(
@@ -399,59 +349,81 @@ export function ReviewProvider({ children }: PropsWithChildren) {
     [isAdmin, pushInAppNotification, session],
   );
 
-  const refreshReviews = useCallback(async () => {
-    try {
-      const [revRes, qRes] = await Promise.all([
-        supabase
-          .from("ulasan")
-          .select(
-            "id, target_key, alat_id, alat_nama, user_id, author_name, author_email, rating, comment, admin_reply, admin_reply_at, created_at",
-          )
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("pertanyaan")
-          .select(
-            "id, target_key, alat_id, alat_nama, user_id, author_name, author_email, question, admin_answer, admin_answer_at, created_at",
-          )
-          .order("created_at", { ascending: false }),
-      ]);
-
-      if (!revRes.error && Array.isArray(revRes.data)) {
-        const remoteReviews = (revRes.data as UlasanRow[]).map(mapRowToReview);
-        // Server data is authoritative so stale local replies cannot replace
-        // or resurrect review rows that no longer exist in Supabase.
-        const merged = remoteReviews;
-        notifyRealtimeReviewChanges(merged);
-        await persistReviews(merged);
+  const refreshReviews = useCallback(
+    async (force = false) => {
+      if (inFlightRefreshRef.current) {
+        return inFlightRefreshRef.current;
+      }
+      if (
+        !force &&
+        lastFetchAtRef.current > 0 &&
+        Date.now() - lastFetchAtRef.current < REFRESH_COOLDOWN_MS
+      ) {
+        return;
       }
 
-      if (!qRes.error && Array.isArray(qRes.data)) {
-        const remoteQuestions = (qRes.data as PertanyaanRow[]).map(
-          mapRowToQuestion,
-        );
-        const merged = remoteQuestions;
-        notifyRealtimeQuestionChanges(merged);
-        await persistQuestions(merged);
-      }
+      const task = (async () => {
+        try {
+          const [revRes, qRes] = await Promise.all([
+            supabase
+              .from("ulasan")
+              .select(
+                "id, target_key, alat_id, alat_nama, user_id, author_name, author_email, rating, comment, admin_reply, admin_reply_at, created_at",
+              )
+              .order("created_at", { ascending: false })
+              .limit(REVIEWS_FETCH_LIMIT),
+            supabase
+              .from("pertanyaan")
+              .select(
+                "id, target_key, alat_id, alat_nama, user_id, author_name, author_email, question, admin_answer, admin_answer_at, created_at",
+              )
+              .order("created_at", { ascending: false })
+              .limit(REVIEWS_FETCH_LIMIT),
+          ]);
 
-      hasLoadedRemoteRef.current = true;
-    } catch {
-      // Gunakan cache lokal jika server belum terjangkau
-    } finally {
-      setIsLoadingReviews(false);
-    }
-  }, [
-    notifyRealtimeQuestionChanges,
-    notifyRealtimeReviewChanges,
-    persistQuestions,
-    persistReviews,
-  ]);
+          lastFetchAtRef.current = Date.now();
+
+          if (!revRes.error && Array.isArray(revRes.data)) {
+            const remoteReviews = (revRes.data as UlasanRow[]).map(
+              mapRowToReview,
+            );
+            notifyRealtimeReviewChanges(remoteReviews);
+            persistReviews(remoteReviews);
+          }
+
+          if (!qRes.error && Array.isArray(qRes.data)) {
+            const remoteQuestions = (qRes.data as PertanyaanRow[]).map(
+              mapRowToQuestion,
+            );
+            notifyRealtimeQuestionChanges(remoteQuestions);
+            persistQuestions(remoteQuestions);
+          }
+
+          hasLoadedRemoteRef.current = true;
+        } catch {
+          // Gunakan cache lokal jika server belum terjangkau
+        } finally {
+          setIsLoadingReviews(false);
+          inFlightRefreshRef.current = null;
+        }
+      })();
+
+      inFlightRefreshRef.current = task;
+      return task;
+    },
+    [
+      notifyRealtimeQuestionChanges,
+      notifyRealtimeReviewChanges,
+      persistQuestions,
+      persistReviews,
+    ],
+  );
 
   useEffect(() => {
     let isMounted = true;
     void Promise.all([
-      readChunkedStorage(REVIEWS_STORAGE_KEY),
-      readChunkedStorage(QUESTIONS_STORAGE_KEY),
+      readFastCache(REVIEWS_STORAGE_KEY),
+      readFastCache(QUESTIONS_STORAGE_KEY),
     ]).then(([storedRev, storedQ]) => {
       if (!isMounted || hasLoadedRemoteRef.current) return;
       if (storedRev) {
@@ -487,7 +459,8 @@ export function ReviewProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     hasLoadedRemoteRef.current = false;
-    void refreshReviews();
+    lastFetchAtRef.current = 0;
+    void refreshReviews(true);
   }, [refreshReviews, session?.user.id]);
 
   useEffect(() => {
@@ -525,7 +498,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
 
       const row = payload.new as Partial<UlasanRow>;
       if (!row || typeof row.id !== "string") {
-        void refreshReviews();
+        void refreshReviews(true);
         return;
       }
 
@@ -535,7 +508,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         ...reviewsRef.current.filter((r) => r.id !== mapped.id),
       ].sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
       notifyRealtimeReviewChanges(next);
-      void persistReviews(next);
+      persistReviews(next);
     };
 
     const handleQuestionPayload = (payload: {
@@ -548,14 +521,14 @@ export function ReviewProvider({ children }: PropsWithChildren) {
           typeof payload.old?.id === "string" ? payload.old.id : null;
         if (deletedId) {
           const next = questionsRef.current.filter((q) => q.id !== deletedId);
-          void persistQuestions(next);
+          persistQuestions(next);
         }
         return;
       }
 
       const row = payload.new as Partial<PertanyaanRow>;
       if (!row || typeof row.id !== "string") {
-        void refreshReviews();
+        void refreshReviews(true);
         return;
       }
 
@@ -565,13 +538,10 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         ...questionsRef.current.filter((q) => q.id !== mapped.id),
       ].sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
       notifyRealtimeQuestionChanges(next);
-      void persistQuestions(next);
+      persistQuestions(next);
     };
 
     const setupChannel = async () => {
-      if (session?.access_token) {
-        await supabase.realtime.setAuth(session.access_token);
-      }
       if (isCancelled) return;
 
       const channelName = `reviews-questions-realtime-${session?.user.id ?? "anon"}`;
@@ -606,7 +576,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         .subscribe((status) => {
           isRealtimeSubscribed = status === "SUBSCRIBED";
           if (status === "SUBSCRIBED") {
-            void refreshReviews();
+            void refreshReviews(false);
           }
         });
     };
@@ -616,14 +586,14 @@ export function ReviewProvider({ children }: PropsWithChildren) {
     const appStateSub = AppState.addEventListener("change", (state) => {
       appStateCurrent = state;
       if (state === "active") {
-        void refreshReviews();
+        void refreshReviews(false);
       }
     });
 
     const reloadFromLocalStorage = () => {
       void Promise.all([
-        readChunkedStorage(REVIEWS_STORAGE_KEY),
-        readChunkedStorage(QUESTIONS_STORAGE_KEY),
+        readFastCache(REVIEWS_STORAGE_KEY),
+        readFastCache(QUESTIONS_STORAGE_KEY),
       ]).then(([storedRev, storedQ]) => {
         if (storedRev) {
           try {
@@ -655,7 +625,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
       bc = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
       bc.onmessage = () => {
         reloadFromLocalStorage();
-        void refreshReviews();
+        void refreshReviews(true);
       };
     }
 
@@ -673,7 +643,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         typeof document !== "undefined" &&
         document.visibilityState === "visible"
       ) {
-        void refreshReviews();
+        void refreshReviews(false);
       }
     };
 
@@ -687,12 +657,12 @@ export function ReviewProvider({ children }: PropsWithChildren) {
     let lastFallbackSync = Date.now();
     const fallbackTimer = setInterval(() => {
       if (!isForeground()) return;
-      const intervalMs = isRealtimeSubscribed ? 12000 : 3500;
+      const intervalMs = isRealtimeSubscribed ? 30000 : 5000;
       if (Date.now() - lastFallbackSync >= intervalMs) {
         lastFallbackSync = Date.now();
-        void refreshReviews();
+        void refreshReviews(false);
       }
-    }, 3500);
+    }, 5000);
 
     return () => {
       isCancelled = true;
@@ -873,10 +843,22 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         savedReview,
         ...reviewsRef.current.filter((r) => r.id !== savedReview.id),
       ];
-      await persistReviews(nextList);
+      persistReviews(nextList);
       postBroadcastSync("reviews");
+
+      void sendRemoteNotificationToTarget({
+        targetRole: "admin",
+        type: "system",
+        title: "Ulasan Baru Masuk",
+        body: `${savedReview.author} memberi ${savedReview.rating}★ pada ${savedReview.alatNama}.`,
+        route: "/detail",
+        params: parseDetailRouteParams(
+          savedReview.targetKey,
+          savedReview.alatId,
+        ),
+      });
     },
-    [isAdmin, persistReviews, session],
+    [isAdmin, persistReviews, sendRemoteNotificationToTarget, session],
   );
 
   const replyToReview = useCallback(
@@ -922,10 +904,24 @@ export function ReviewProvider({ children }: PropsWithChildren) {
           )
         : [updatedReview, ...reviewsRef.current];
 
-      await persistReviews(nextList);
+      persistReviews(nextList);
       postBroadcastSync("reviews");
+
+      void sendRemoteNotificationToTarget({
+        targetRole: "user",
+        targetUserId: updatedReview.userId,
+        targetEmail: updatedReview.authorEmail,
+        type: "system",
+        title: "Balasan Admin di Ulasan",
+        body: `Admin membalas ulasan Anda pada ${updatedReview.alatNama}.`,
+        route: "/detail",
+        params: parseDetailRouteParams(
+          updatedReview.targetKey,
+          updatedReview.alatId,
+        ),
+      });
     },
-    [isAdmin, persistReviews],
+    [isAdmin, persistReviews, sendRemoteNotificationToTarget],
   );
 
   const addQuestion = useCallback(
@@ -968,7 +964,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
         newQuestion,
         ...questionsRef.current.filter((q) => q.id !== newQuestion.id),
       ];
-      await persistQuestions(nextList);
+      persistQuestions(nextList);
       postBroadcastSync("questions");
 
       const { error } = await supabase.from("pertanyaan").insert({
@@ -985,9 +981,23 @@ export function ReviewProvider({ children }: PropsWithChildren) {
 
       if (error && !isMissingTableError(error)) {
         console.warn("Gagal sinkron pertanyaan ke Supabase:", error.message);
+      } else if (!error) {
+        void sendRemoteNotificationToTarget({
+          targetRole: "admin",
+          type: "system",
+          title: "Pertanyaan Baru",
+          body: `${newQuestion.author} bertanya tentang ${newQuestion.alatNama}.`,
+          route: "/detail",
+          params: {
+            ...(newQuestion.targetKey.startsWith("api-")
+              ? { id: String(newQuestion.alatId), source: "api" }
+              : { id: String(newQuestion.alatId) }),
+            tab: "questions",
+          },
+        });
       }
     },
-    [isAdmin, persistQuestions, session],
+    [isAdmin, persistQuestions, sendRemoteNotificationToTarget, session],
   );
 
   const answerQuestion = useCallback(
@@ -1015,7 +1025,7 @@ export function ReviewProvider({ children }: PropsWithChildren) {
           )
         : [updatedQuestion, ...questionsRef.current];
 
-      await persistQuestions(nextList);
+      persistQuestions(nextList);
       postBroadcastSync("questions");
 
       const { error } = await supabase.from("pertanyaan").upsert({
@@ -1037,9 +1047,25 @@ export function ReviewProvider({ children }: PropsWithChildren) {
           "Gagal sinkron jawaban pertanyaan ke Supabase:",
           error.message,
         );
+      } else if (!error && (updatedQuestion.userId || updatedQuestion.authorEmail !== "-")) {
+        void sendRemoteNotificationToTarget({
+          targetRole: "user",
+          targetUserId: updatedQuestion.userId,
+          targetEmail: updatedQuestion.authorEmail,
+          type: "system",
+          title: "Pertanyaan Dijawab Admin",
+          body: `Admin menjawab pertanyaan Anda pada ${updatedQuestion.alatNama}.`,
+          route: "/detail",
+          params: {
+            ...(updatedQuestion.targetKey.startsWith("api-")
+              ? { id: String(updatedQuestion.alatId), source: "api" }
+              : { id: String(updatedQuestion.alatId) }),
+            tab: "questions",
+          },
+        });
       }
     },
-    [isAdmin, persistQuestions],
+    [isAdmin, persistQuestions, sendRemoteNotificationToTarget],
   );
 
   return (

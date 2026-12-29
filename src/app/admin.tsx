@@ -68,8 +68,15 @@ export default function AdminScreen() {
   const insets = useSafeAreaInsets();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { isAdmin } = useAuth();
-  const { alatList, refreshAlat, addAlat, updateAlat, deleteAlat, resetAlat } =
-    useAlat();
+  const {
+    alatList,
+    refreshAlat,
+    adjustAlatStockLocal,
+    addAlat,
+    updateAlat,
+    deleteAlat,
+    resetAlat,
+  } = useAlat();
   const {
     qrisImage,
     setQrisImage,
@@ -317,7 +324,13 @@ export default function AdminScreen() {
     setUpdatingOrderId(order.id);
     try {
       await updateStatusPesanan(order.id, nextStatus);
-      await refreshAlat();
+      if (
+        order.alatId !== null &&
+        (order.status === "Menunggu Verifikasi" || order.status === "Disewa") &&
+        (nextStatus === "Ditolak" || nextStatus === "Selesai")
+      ) {
+        adjustAlatStockLocal(order.alatId, order.jumlah);
+      }
       setFeedback(`Pesanan ${order.alatNama} diubah menjadi "${nextStatus}".`);
     } catch (error: unknown) {
       setFeedback(

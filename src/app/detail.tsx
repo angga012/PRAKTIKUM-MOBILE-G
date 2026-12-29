@@ -79,7 +79,7 @@ export default function DetailScreen() {
     deskripsi?: string;
     gambar?: string;
   }>();
-  const { alatList, refreshAlat } = useAlat();
+  const { alatList, refreshAlat, adjustAlatStockLocal } = useAlat();
   const { isAdmin, profile, session } = useAuth();
   const {
     isAlatLiked,
@@ -463,7 +463,7 @@ export default function DetailScreen() {
       });
 
       if (!isApiItem) {
-        void refreshAlat();
+        adjustAlatStockLocal(alat.id, -qty);
       } else {
         setApiStockOverride(Math.max(0, alat.stok - qty));
       }
@@ -473,6 +473,7 @@ export default function DetailScreen() {
         title: "Barang Berhasil Disewa",
         body: `${alat.nama} (${qty} unit, ${days} hari) berhasil diajukan untuk disewa.`,
         route: "/pesanan",
+        persistRemote: true,
       });
 
       setModalVisible(false);
