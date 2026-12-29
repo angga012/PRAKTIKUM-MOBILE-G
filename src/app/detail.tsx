@@ -2146,7 +2146,7 @@ export default function DetailScreen() {
                   <Text style={styles.submitButtonText}>
                     {isSubmitting
                       ? "Mengirim..."
-                      : "Konfirmasi Pembayaran & Ajukan Sewa"}
+                      : "Konfirmasi Pembayarana"}
                   </Text>
                 </Pressable>
               </ScrollView>

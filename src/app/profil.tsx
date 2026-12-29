@@ -1,12 +1,10 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import * as Battery from "expo-battery";
 import * as Device from "expo-device";
 import { Image } from "expo-image";
-import * as Location from "expo-location";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -39,7 +37,7 @@ import { pickImageFile } from "@/lib/imagePicker";
 
 const isWeb = Platform.OS === "web";
 
-type SectionKey = "pribadi" | "riwayat" | "lokasi" | "perangkat" | "baterai";
+type SectionKey = "pribadi" | "riwayat" | "perangkat";
 type RegionLevel = "kabupaten" | "kecamatan" | "kelurahan";
 
 function getInitials(name: string): string {
@@ -89,16 +87,6 @@ export default function ProfilScreen() {
   const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
 
-  const [batteryLevel, setBatteryLevel] = useState(-1);
-  const [batteryState, setBatteryState] = useState(
-    Battery.BatteryState.UNKNOWN,
-  );
-  const [location, setLocation] = useState<Location.LocationObject | null>(
-    null,
-  );
-  const [isLoadingLocation, setIsLoadingLocation] = useState(false);
-  const [locationError, setLocationError] = useState<string | null>(null);
-
   const userName = profile.name;
   const userEmail = session?.user.email ?? "-";
   const avatarUrl = profile.avatarUrl;
@@ -131,48 +119,6 @@ export default function ProfilScreen() {
   const myOrders = pesananList.filter(
     (order) => order.penyewaEmail === userEmail,
   );
-
-  const batteryLevelLabel =
-    batteryLevel < 0 ? "Tidak tersedia" : `${Math.round(batteryLevel * 100)}%`;
-  const batteryStateLabel =
-    batteryState === Battery.BatteryState.CHARGING
-      ? "Sedang mengisi daya"
-      : batteryState === Battery.BatteryState.FULL
-        ? "Penuh"
-        : batteryState === Battery.BatteryState.UNPLUGGED
-          ? "Tidak terhubung ke daya"
-          : batteryState === Battery.BatteryState.NOT_CHARGING
-            ? "Tidak sedang mengisi daya"
-            : "Tidak diketahui";
-
-  useEffect(() => {
-    let isMounted = true;
-
-    async function loadBatteryInfo() {
-      try {
-        const [level, state] = await Promise.all([
-          Battery.getBatteryLevelAsync(),
-          Battery.getBatteryStateAsync(),
-        ]);
-
-        if (isMounted) {
-          setBatteryLevel(level);
-          setBatteryState(state);
-        }
-      } catch {
-        if (isMounted) {
-          setBatteryLevel(-1);
-          setBatteryState(Battery.BatteryState.UNKNOWN);
-        }
-      }
-    }
-
-    void loadBatteryInfo();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
 
   const toggleSection = (key: SectionKey) => {
     setOpenSection((prev) => (prev === key ? null : key));
@@ -352,35 +298,6 @@ export default function ProfilScreen() {
       );
     } finally {
       setIsUpdatingAvatar(false);
-    }
-  }
-
-  async function handleGetLocation() {
-    if (isLoadingLocation) return;
-
-    setIsLoadingLocation(true);
-    setLocation(null);
-    setLocationError(null);
-
-    try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== "granted") {
-        setLocationError("Izin lokasi tidak diberikan.");
-        return;
-      }
-
-      const currentLocation = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-      setLocation(currentLocation);
-    } catch (error: unknown) {
-      setLocationError(
-        error instanceof Error
-          ? `Lokasi tidak dapat diambil: ${error.message}`
-          : "Terjadi kesalahan saat mengambil lokasi.",
-      );
-    } finally {
-      setIsLoadingLocation(false);
     }
   }
 
@@ -882,95 +799,6 @@ export default function ProfilScreen() {
               <View style={styles.menuCard}>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => toggleSection("lokasi")}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    pressed && styles.rowPressed,
-                  ]}
-                >
-                  <View style={styles.menuLeft}>
-                    <View style={styles.menuIconCircle}>
-                      <Ionicons
-                        name="location-outline"
-                        size={19}
-                        color="#18181B"
-                      />
-                    </View>
-                    <Text style={styles.menuTitle}>Lokasi Saat Ini</Text>
-                  </View>
-                  <Ionicons
-                    name={
-                      openSection === "lokasi"
-                        ? "chevron-down"
-                        : "chevron-forward"
-                    }
-                    size={18}
-                    color="#52525B"
-                  />
-                </Pressable>
-
-                {openSection === "lokasi" && (
-                  <View style={styles.accordionBody}>
-                    <Text style={styles.helperDescription}>
-                      Lokasi hanya diambil saat Anda menekan tombol.
-                    </Text>
-
-                    {location && (
-                      <>
-                        <View style={styles.infoItem}>
-                          <Text style={styles.label}>Latitude</Text>
-                          <Text style={styles.value}>
-                            {location.coords.latitude.toFixed(6)}
-                          </Text>
-                        </View>
-                        <View style={styles.infoItem}>
-                          <Text style={styles.label}>Longitude</Text>
-                          <Text style={styles.value}>
-                            {location.coords.longitude.toFixed(6)}
-                          </Text>
-                        </View>
-                      </>
-                    )}
-
-                    {locationError && (
-                      <Text accessibilityRole="alert" style={styles.errorText}>
-                        {locationError}
-                      </Text>
-                    )}
-
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Ambil lokasi saat ini"
-                      disabled={isLoadingLocation}
-                      onPress={() => void handleGetLocation()}
-                      style={({ pressed }) => [
-                        styles.actionButton,
-                        (pressed || isLoadingLocation) &&
-                        styles.actionButtonMuted,
-                      ]}
-                    >
-                      {isLoadingLocation ? (
-                        <ActivityIndicator color="#FFFFFF" size="small" />
-                      ) : (
-                        <>
-                          <Ionicons
-                            name="location-outline"
-                            size={18}
-                            color="#FFFFFF"
-                          />
-                          <Text style={styles.actionButtonText}>
-                            {location ? "Perbarui Lokasi" : "Ambil Lokasi"}
-                          </Text>
-                        </>
-                      )}
-                    </Pressable>
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.menuCard}>
-                <Pressable
-                  accessibilityRole="button"
                   onPress={() => toggleSection("perangkat")}
                   style={({ pressed }) => [
                     styles.menuRow,
@@ -1017,50 +845,6 @@ export default function ProfilScreen() {
                       <Text style={styles.value}>
                         {`${Platform.OS} ${Device.osVersion ?? ""}`.trim()}
                       </Text>
-                    </View>
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.menuCard}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => toggleSection("baterai")}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    pressed && styles.rowPressed,
-                  ]}
-                >
-                  <View style={styles.menuLeft}>
-                    <View style={styles.menuIconCircle}>
-                      <Ionicons
-                        name="battery-half-outline"
-                        size={19}
-                        color="#18181B"
-                      />
-                    </View>
-                    <Text style={styles.menuTitle}>Status Baterai</Text>
-                  </View>
-                  <Ionicons
-                    name={
-                      openSection === "baterai"
-                        ? "chevron-down"
-                        : "chevron-forward"
-                    }
-                    size={18}
-                    color="#52525B"
-                  />
-                </Pressable>
-
-                {openSection === "baterai" && (
-                  <View style={styles.accordionBody}>
-                    <View style={styles.infoItem}>
-                      <Text style={styles.label}>Level Baterai</Text>
-                      <Text style={styles.value}>{batteryLevelLabel}</Text>
-                    </View>
-                    <View style={[styles.infoItem, styles.infoItemLast]}>
-                      <Text style={styles.label}>Status Pengisian</Text>
-                      <Text style={styles.value}>{batteryStateLabel}</Text>
                     </View>
                   </View>
                 )}
