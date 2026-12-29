@@ -53,12 +53,15 @@ type ExpoPushApiResponse = {
   }>;
 };
 
+let androidChannelReady = false;
+let cachedPermissionStatus: string | null = null;
+
 export function isValidExpoPushToken(token: string): boolean {
   return /^(ExponentPushToken|ExpoPushToken)\[.+\]$/.test(token.trim());
 }
 
 export async function ensureAndroidNotificationChannel(): Promise<void> {
-  if (Platform.OS !== "android") return;
+  if (Platform.OS !== "android" || androidChannelReady) return;
 
   await Notifications.setNotificationChannelAsync(DEFAULT_CHANNEL_ID, {
     name: "Notifikasi Utama",
@@ -66,6 +69,7 @@ export async function ensureAndroidNotificationChannel(): Promise<void> {
     vibrationPattern: [0, 250, 250, 250],
     lightColor: "#18181B",
   });
+  androidChannelReady = true;
 }
 
 export async function ensureNotificationPermission(): Promise<string> {
@@ -73,14 +77,20 @@ export async function ensureNotificationPermission(): Promise<string> {
     return "unsupported";
   }
 
+  if (cachedPermissionStatus === "granted" && androidChannelReady) {
+    return cachedPermissionStatus;
+  }
+
   await ensureAndroidNotificationChannel();
 
   const { status: existingStatus } = await Notifications.getPermissionsAsync();
   if (existingStatus === "granted") {
+    cachedPermissionStatus = existingStatus;
     return existingStatus;
   }
 
   const { status } = await Notifications.requestPermissionsAsync();
+  cachedPermissionStatus = status;
   return status; //NUA
 }
 
@@ -295,6 +305,50 @@ export async function sendRemotePushTestNotification(params: {
     status: "ok",
     raw: result,
   };
+}
+
+/**
+ * Mengirim remote push notification ke daftar Expo Push Token penerima
+ * secara fire-and-forget tanpa melempar error ke UI.
+ */
+export async function sendRemotePushNotificationsBatch(params: {
+  tokens: string[];
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+}): Promise<void> {
+  const uniqueTokens = Array.from(
+    new Set(
+      params.tokens
+        .map((t) => t.trim())
+        .filter((t) => isValidExpoPushToken(t)),
+    ),
+  );
+  if (uniqueTokens.length === 0) return;
+
+  const messages = uniqueTokens.map((to) => ({
+    to,
+    sound: "default",
+    priority: "high",
+    title: params.title,
+    body: params.body,
+    data: params.data ?? {},
+    channelId: DEFAULT_CHANNEL_ID,
+  }));
+
+  try {
+    await fetch(EXPO_PUSH_ENDPOINT, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Accept-Encoding": "gzip, deflate",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(messages.length === 1 ? messages[0] : messages),
+    });
+  } catch {
+    // Abaikan kegagalan jaringan saat mengirim push ke Expo API
+  }
 }
 
 export function resolveNotificationRoute(

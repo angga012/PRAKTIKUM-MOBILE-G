@@ -1,4 +1,3 @@
-import * as SecureStore from "expo-secure-store";
 import {
   createContext,
   useCallback,
@@ -12,12 +11,15 @@ import { AppState, Platform } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
+import { readFastCache, writeFastCache } from "@/lib/fastCache";
+import { uploadMediaToSupabase } from "@/lib/mediaStorage";
 import { supabase } from "@/lib/supabase";
 
 const CHAT_STORAGE_KEY = "chat_pesan_v1";
 const CHAT_BROADCAST_CHANNEL = "sewa_alat_chat_sync";
-const SECURE_CHUNK_SIZE = 1500;
-const SECURE_CHUNK_MARKER = "chunks:v1:";
+const REFRESH_COOLDOWN_MS = 5000;
+const PROFILE_DIR_COOLDOWN_MS = 30000;
+const CHAT_FETCH_LIMIT = 250;
 
 export type ChatAttachmentType = "image" | "file" | "location";
 
@@ -111,7 +113,7 @@ type ChatContextValue = {
   messages: ChatMessage[];
   adminAvatarUrl: string | null;
   adminDisplayName: string;
-  refreshChat: () => Promise<void>;
+  refreshChat: (force?: boolean) => Promise<void>;
   getAvatarForUser: (
     userId?: string | null,
     email?: string | null,
@@ -217,59 +219,6 @@ function isMissingTableError(error: unknown): boolean {
   );
 }
 
-function splitIntoChunks(value: string): string[] {
-  const chunks: string[] = [];
-  for (let i = 0; i < value.length; i += SECURE_CHUNK_SIZE) {
-    chunks.push(value.slice(i, i + SECURE_CHUNK_SIZE));
-  }
-  return chunks.length > 0 ? chunks : [""];
-}
-
-async function readChunkedStorage(key: string): Promise<string | null> {
-  try {
-    if (Platform.OS === "web") {
-      return typeof localStorage !== "undefined"
-        ? localStorage.getItem(key)
-        : null;
-    }
-    const raw = await SecureStore.getItemAsync(key);
-    if (!raw) return null;
-    if (!raw.startsWith(SECURE_CHUNK_MARKER)) return raw;
-
-    const count = Number(raw.slice(SECURE_CHUNK_MARKER.length));
-    if (!Number.isSafeInteger(count) || count < 1 || count > 128) return null;
-    const parts = await Promise.all(
-      Array.from({ length: count }, (_, idx) =>
-        SecureStore.getItemAsync(`${key}.chunk.${idx}`),
-      ),
-    );
-    if (parts.some((p) => p === null)) return null;
-    return parts.join("");
-  } catch {
-    return null;
-  }
-}
-
-async function writeChunkedStorage(key: string, value: string): Promise<void> {
-  try {
-    if (Platform.OS === "web") {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(key, value);
-      }
-      return;
-    }
-    const chunks = splitIntoChunks(value);
-    await Promise.all(
-      chunks.map((chunk, idx) =>
-        SecureStore.setItemAsync(`${key}.chunk.${idx}`, chunk),
-      ),
-    );
-    await SecureStore.setItemAsync(key, `${SECURE_CHUNK_MARKER}${chunks.length}`);
-  } catch {
-    // Abaikan kegagalan storage
-  }
-}
-
 function mergeChatById(
   remote: ChatMessage[],
   local: ChatMessage[],
@@ -299,7 +248,8 @@ function postChatBroadcast() {
 
 export function ChatProvider({ children }: PropsWithChildren) {
   const { isAdmin, profile, session } = useAuth();
-  const { pushInAppNotification } = useNotifications();
+  const { pushInAppNotification, sendRemoteNotificationToTarget } =
+    useNotifications();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [profileEntries, setProfileEntries] = useState<ProfileDirectoryEntry[]>(
     [],
@@ -309,45 +259,59 @@ export function ChatProvider({ children }: PropsWithChildren) {
   const hasLoadedRemoteRef = useRef(false);
   const inFlightIdsRef = useRef<Set<string>>(new Set());
   const refreshSeqRef = useRef(0);
+  const lastChatFetchAtRef = useRef(0);
+  const lastProfileFetchAtRef = useRef(0);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
 
-  const refreshProfileDirectory = useCallback(async () => {
-    if (!session) return;
-    try {
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("id, email, name, avatar_url, role");
-
-      if (!error && Array.isArray(data)) {
-        const mapped: ProfileDirectoryEntry[] = data.map((row) => ({
-          id: String(row.id ?? ""),
-          email: String(row.email ?? "").trim().toLowerCase(),
-          name: typeof row.name === "string" ? row.name.trim() : "",
-          avatarUrl:
-            typeof row.avatar_url === "string" &&
-            row.avatar_url.trim().length > 0
-              ? row.avatar_url.trim()
-              : null,
-          role: typeof row.role === "string" ? row.role : "user",
-        }));
-        setProfileEntries(mapped);
+  const refreshProfileDirectory = useCallback(
+    async (force = false) => {
+      if (!session) return;
+      if (
+        !force &&
+        lastProfileFetchAtRef.current > 0 &&
+        Date.now() - lastProfileFetchAtRef.current < PROFILE_DIR_COOLDOWN_MS
+      ) {
+        return;
       }
-    } catch {
-      // Abaikan jika gagal memuat direktori profil
-    }
-  }, [session]);
+      try {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("id, email, name, avatar_url, role");
 
-  const persistMessages = useCallback(async (next: ChatMessage[]) => {
+        if (!error && Array.isArray(data)) {
+          lastProfileFetchAtRef.current = Date.now();
+          const mapped: ProfileDirectoryEntry[] = data.map((row) => ({
+            id: String(row.id ?? ""),
+            email: String(row.email ?? "").trim().toLowerCase(),
+            name: typeof row.name === "string" ? row.name.trim() : "",
+            avatarUrl:
+              typeof row.avatar_url === "string" &&
+              row.avatar_url.trim().length > 0
+                ? row.avatar_url.trim()
+                : null,
+            role: typeof row.role === "string" ? row.role : "user",
+          }));
+          setProfileEntries(mapped);
+        }
+      } catch {
+        // Abaikan jika gagal memuat direktori profil
+      }
+    },
+    [session],
+  );
+
+  const persistMessages = useCallback((next: ChatMessage[]) => {
     messagesRef.current = next;
     setMessages(next);
-    // Hindari menyimpan data URL gambar besar ke SecureStore agar cache tidak melebihi batas chunk
-    const cacheSafe = next.map((m) =>
+    // Hindari menyimpan data URL gambar besar ke cache agar penyimpanan tetap ringan
+    const cacheSafe = next.slice(-80).map((m) =>
       m.attachmentUrl &&
       m.attachmentUrl.startsWith("data:") &&
-      m.attachmentUrl.length > 20000
+      m.attachmentUrl.length > 2048
         ? { ...m, attachmentUrl: undefined }
         : m,
     );
-    void writeChunkedStorage(CHAT_STORAGE_KEY, JSON.stringify(cacheSafe));
+    writeFastCache(CHAT_STORAGE_KEY, JSON.stringify(cacheSafe));
   }, []);
 
   const notifyNewMessages = useCallback(
@@ -392,48 +356,75 @@ export function ChatProvider({ children }: PropsWithChildren) {
     [isAdmin, pushInAppNotification, session],
   );
 
-  const refreshChat = useCallback(async () => {
-    if (!session) return;
-    void refreshProfileDirectory();
-    const seq = ++refreshSeqRef.current;
-    try {
-      let { data, error } = await supabase
-        .from("chat_pesan")
-        .select(CHAT_SELECT_FIELDS)
-        .order("created_at", { ascending: true });
-
-      if (error && isMissingColumnError(error)) {
-        const legacyRes = await supabase
-          .from("chat_pesan")
-          .select(LEGACY_CHAT_SELECT_FIELDS)
-          .order("created_at", { ascending: true });
-        data = legacyRes.data as typeof data;
-        error = legacyRes.error;
+  const refreshChat = useCallback(
+    async (force = false) => {
+      if (!session) return;
+      if (inFlightRefreshRef.current) {
+        return inFlightRefreshRef.current;
+      }
+      if (
+        !force &&
+        lastChatFetchAtRef.current > 0 &&
+        Date.now() - lastChatFetchAtRef.current < REFRESH_COOLDOWN_MS
+      ) {
+        return;
       }
 
-      if (seq !== refreshSeqRef.current) return;
+      void refreshProfileDirectory(force);
+      const seq = ++refreshSeqRef.current;
 
-      if (!error && Array.isArray(data)) {
-        const remote = (data as ChatRow[]).map(mapRowToChat);
-        // Pertahankan pesan yang sedang dalam proses pengiriman agar tidak hilang saat refresh berjalan bersamaan
-        const pendingLocal = messagesRef.current.filter((m) =>
-          inFlightIdsRef.current.has(m.id),
-        );
-        const merged = mergeChatById(remote, pendingLocal);
-        notifyNewMessages(merged);
-        await persistMessages(merged);
-        hasLoadedRemoteRef.current = true;
-      } else if (error && !isMissingTableError(error)) {
-        console.warn("Gagal memuat chat dari Supabase:", error.message);
-      }
-    } catch {
-      // Gunakan cache lokal jika offline
-    }
-  }, [notifyNewMessages, persistMessages, refreshProfileDirectory, session]);
+      const task = (async () => {
+        try {
+          let { data, error } = await supabase
+            .from("chat_pesan")
+            .select(CHAT_SELECT_FIELDS)
+            .order("created_at", { ascending: false })
+            .limit(CHAT_FETCH_LIMIT);
+
+          if (error && isMissingColumnError(error)) {
+            const legacyRes = await supabase
+              .from("chat_pesan")
+              .select(LEGACY_CHAT_SELECT_FIELDS)
+              .order("created_at", { ascending: false })
+              .limit(CHAT_FETCH_LIMIT);
+            data = legacyRes.data as typeof data;
+            error = legacyRes.error;
+          }
+
+          if (seq !== refreshSeqRef.current) return;
+
+          if (!error && Array.isArray(data)) {
+            lastChatFetchAtRef.current = Date.now();
+            const remote = (data as ChatRow[])
+              .map(mapRowToChat)
+              .reverse();
+            // Pertahankan pesan yang sedang dalam proses pengiriman agar tidak hilang saat refresh berjalan bersamaan
+            const pendingLocal = messagesRef.current.filter((m) =>
+              inFlightIdsRef.current.has(m.id),
+            );
+            const merged = mergeChatById(remote, pendingLocal);
+            notifyNewMessages(merged);
+            persistMessages(merged);
+            hasLoadedRemoteRef.current = true;
+          } else if (error && !isMissingTableError(error)) {
+            console.warn("Gagal memuat chat dari Supabase:", error.message);
+          }
+        } catch {
+          // Gunakan cache lokal jika offline
+        } finally {
+          inFlightRefreshRef.current = null;
+        }
+      })();
+
+      inFlightRefreshRef.current = task;
+      return task;
+    },
+    [notifyNewMessages, persistMessages, refreshProfileDirectory, session],
+  );
 
   useEffect(() => {
     let isMounted = true;
-    void readChunkedStorage(CHAT_STORAGE_KEY).then((stored) => {
+    void readFastCache(CHAT_STORAGE_KEY).then((stored) => {
       if (!isMounted || hasLoadedRemoteRef.current || !stored) return;
       try {
         const parsed: unknown = JSON.parse(stored);
@@ -453,12 +444,14 @@ export function ChatProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     hasLoadedRemoteRef.current = false;
+    lastChatFetchAtRef.current = 0;
+    lastProfileFetchAtRef.current = 0;
     if (!session) {
       messagesRef.current = [];
       setMessages([]);
       return;
     }
-    void refreshChat();
+    void refreshChat(true);
   }, [refreshChat, session]);
 
   useEffect(() => {
@@ -498,18 +491,17 @@ export function ChatProvider({ children }: PropsWithChildren) {
 
       const row = payload.new as Partial<ChatRow>;
       if (!row || typeof row.id !== "string") {
-        void refreshChat();
+        void refreshChat(true);
         return;
       }
 
       const mapped = mapRowToChat(row as ChatRow);
       const next = mergeChatById([mapped], messagesRef.current);
       notifyNewMessages(next);
-      void persistMessages(next);
+      persistMessages(next);
     };
 
     const setupChannel = async () => {
-      await supabase.realtime.setAuth(session.access_token);
       if (isCancelled) return;
 
       activeChannel = supabase
@@ -531,13 +523,13 @@ export function ChatProvider({ children }: PropsWithChildren) {
           "postgres_changes",
           { event: "*", schema: "public", table: "profiles" },
           () => {
-            void refreshProfileDirectory();
+            void refreshProfileDirectory(true);
           },
         )
         .subscribe((status) => {
           isRealtimeSubscribed = status === "SUBSCRIBED";
           if (status === "SUBSCRIBED") {
-            void refreshChat();
+            void refreshChat(false);
           }
         });
     };
@@ -547,12 +539,12 @@ export function ChatProvider({ children }: PropsWithChildren) {
     const appStateSub = AppState.addEventListener("change", (state) => {
       appStateCurrent = state;
       if (state === "active") {
-        void refreshChat();
+        void refreshChat(false);
       }
     });
 
     const reloadFromLocal = () => {
-      void readChunkedStorage(CHAT_STORAGE_KEY).then((stored) => {
+      void readFastCache(CHAT_STORAGE_KEY).then((stored) => {
         if (!stored) return;
         try {
           const parsed = JSON.parse(stored) as ChatMessage[];
@@ -571,7 +563,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
       bc = new BroadcastChannel(CHAT_BROADCAST_CHANNEL);
       bc.onmessage = () => {
         reloadFromLocal();
-        void refreshChat();
+        void refreshChat(true);
       };
     }
 
@@ -586,7 +578,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
         typeof document !== "undefined" &&
         document.visibilityState === "visible"
       ) {
-        void refreshChat();
+        void refreshChat(false);
       }
     };
 
@@ -600,12 +592,12 @@ export function ChatProvider({ children }: PropsWithChildren) {
     let lastFallbackSync = Date.now();
     const fallbackTimer = setInterval(() => {
       if (!isForeground()) return;
-      const intervalMs = isRealtimeSubscribed ? 10000 : 2500;
+      const intervalMs = isRealtimeSubscribed ? 30000 : 4000;
       if (Date.now() - lastFallbackSync >= intervalMs) {
         lastFallbackSync = Date.now();
-        void refreshChat();
+        void refreshChat(false);
       }
-    }, 2500);
+    }, 4000);
 
     return () => {
       isCancelled = true;
@@ -749,9 +741,21 @@ export function ChatProvider({ children }: PropsWithChildren) {
       // Tampilkan pesan secara instan (optimistic UI) agar tidak terasa lambat
       inFlightIdsRef.current.add(msg.id);
       const optimisticNext = mergeChatById([msg], messagesRef.current);
-      await persistMessages(optimisticNext);
+      persistMessages(optimisticNext);
 
       try {
+        let resolvedAttachmentUrl = msg.attachmentUrl ?? null;
+        if (
+          resolvedAttachmentUrl &&
+          (msg.attachmentType === "image" || msg.attachmentType === "file")
+        ) {
+          resolvedAttachmentUrl = await uploadMediaToSupabase(
+            resolvedAttachmentUrl,
+            `chat/${msg.targetKey}`,
+            msg.attachmentName,
+          );
+        }
+
         let { error } = await supabase.from("chat_pesan").insert({
           id: msg.id,
           target_key: msg.targetKey,
@@ -764,7 +768,7 @@ export function ChatProvider({ children }: PropsWithChildren) {
           sender_name: msg.senderName,
           message: msg.message,
           attachment_type: msg.attachmentType ?? null,
-          attachment_url: msg.attachmentUrl ?? null,
+          attachment_url: resolvedAttachmentUrl,
           attachment_name: msg.attachmentName ?? null,
           latitude: msg.latitude ?? null,
           longitude: msg.longitude ?? null,
@@ -802,16 +806,52 @@ export function ChatProvider({ children }: PropsWithChildren) {
           throw new Error(`Pesan tidak berhasil disimpan: ${error.message}`);
         }
 
+        if (resolvedAttachmentUrl && resolvedAttachmentUrl !== msg.attachmentUrl) {
+          const updatedMsg: ChatMessage = {
+            ...msg,
+            attachmentUrl: resolvedAttachmentUrl,
+          };
+          persistMessages(mergeChatById([updatedMsg], messagesRef.current));
+        }
+
         postChatBroadcast();
+
+        const detailParams: Record<string, string> = msg.targetKey.startsWith(
+          "api-",
+        )
+          ? { id: String(msg.alatId), source: "api", tab: "chat" }
+          : { id: String(msg.alatId), tab: "chat" };
+
+        if (msg.senderRole === "user") {
+          void sendRemoteNotificationToTarget({
+            targetRole: "admin",
+            type: "system",
+            title: `Chat dari ${msg.senderName}`,
+            body: `${msg.alatNama}: ${getChatPreviewText(msg)}`,
+            route: "/detail",
+            params: detailParams,
+          });
+        } else {
+          void sendRemoteNotificationToTarget({
+            targetRole: "user",
+            targetUserId: msg.threadUserId,
+            targetEmail: msg.threadUserEmail,
+            type: "system",
+            title: "Pesan Baru dari Admin",
+            body: `${msg.alatNama}: ${getChatPreviewText(msg)}`,
+            route: "/detail",
+            params: detailParams,
+          });
+        }
       } catch (err) {
         const rolledBack = messagesRef.current.filter((m) => m.id !== msg.id);
-        await persistMessages(rolledBack);
+        persistMessages(rolledBack);
         throw err;
       } finally {
         inFlightIdsRef.current.delete(msg.id);
       }
     },
-    [persistMessages],
+    [persistMessages, sendRemoteNotificationToTarget],
   );
 
   const sendUserMessage = useCallback(

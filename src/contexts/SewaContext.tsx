@@ -1,4 +1,3 @@
-import * as SecureStore from "expo-secure-store";
 import {
   createContext,
   useCallback,
@@ -12,11 +11,15 @@ import { AppState, Platform } from "react-native";
 
 import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
+import { readFastCache, writeFastCache } from "@/lib/fastCache";
+import { uploadMediaToSupabase } from "@/lib/mediaStorage";
 import { supabase } from "@/lib/supabase";
 
 const PESANAN_STORAGE_KEY = "pesanan_sewa_v1";
 const QRIS_STORAGE_KEY = "qris_image_v1";
 const SEWA_BROADCAST_CHANNEL = "sewa_alat_pesanan_sync";
+const REFRESH_COOLDOWN_MS = 5000;
+const PESANAN_FETCH_LIMIT = 150;
 
 export type StatusSewa =
   | "Menunggu Verifikasi"
@@ -64,7 +67,7 @@ type CreatePesananInput = Omit<
 type SewaContextValue = {
   qrisImage: string | null;
   pesananList: PesananSewa[];
-  refreshSewa: () => Promise<void>;
+  refreshSewa: (force?: boolean) => Promise<void>;
   setQrisImage: (uri: string | null) => Promise<void>;
   createPesanan: (input: CreatePesananInput) => Promise<PesananSewa>;
   updateStatusPesanan: (id: number, status: StatusSewa) => Promise<void>;
@@ -91,38 +94,20 @@ function mapRowToPesanan(row: PesananRow): PesananSewa {
   };
 }
 
-async function readStorage(key: string): Promise<string | null> {
-  try {
-    if (Platform.OS === "web") {
-      return typeof localStorage !== "undefined"
-        ? localStorage.getItem(key)
-        : null;
-    }
-    return await SecureStore.getItemAsync(key);
-  } catch {
-    return null;
-  }
-}
-
-async function writeStorage(key: string, value: string | null): Promise<void> {
-  try {
-    if (Platform.OS === "web") {
-      if (typeof localStorage === "undefined") return;
-      if (value === null) {
-        localStorage.removeItem(key);
-      } else {
-        localStorage.setItem(key, value);
-      }
-      return;
-    }
-    if (value === null) {
-      await SecureStore.deleteItemAsync(key);
-    } else {
-      await SecureStore.setItemAsync(key, value);
-    }
-  } catch {
-    // Abaikan error penyimpanan agar UI tetap berjalan
-  }
+function stripLargeImagesForCache(items: PesananSewa[]): PesananSewa[] {
+  return items.slice(0, 60).map((item) => ({
+    ...item,
+    alatGambar:
+      item.alatGambar.startsWith("data:") && item.alatGambar.length > 2048
+        ? ""
+        : item.alatGambar,
+    buktiBayar:
+      item.buktiBayar &&
+      item.buktiBayar.startsWith("data:") &&
+      item.buktiBayar.length > 2048
+        ? undefined
+        : item.buktiBayar,
+  }));
 }
 
 function broadcastSewaSync() {
@@ -151,19 +136,48 @@ function formatSupabaseError(error: unknown, fallback: string): Error {
   return new Error(fallback);
 }
 
+function getOrderStatusNotifContent(
+  order: PesananSewa,
+  status: StatusSewa,
+): { title: string; body: string } {
+  const title =
+    status === "Disewa"
+      ? "Sewa Disetujui"
+      : status === "Ditolak"
+        ? "Sewa Ditolak"
+        : status === "Selesai"
+          ? "Sewa Selesai"
+          : "Status Sewa Diperbarui";
+  const body =
+    status === "Disewa"
+      ? `Penyewaan ${order.alatNama} (${order.jumlah} unit, ${order.hari} hari) telah disetujui Admin.`
+      : status === "Ditolak"
+        ? `Pengajuan sewa ${order.alatNama} ditolak oleh Admin.`
+        : status === "Selesai"
+          ? `Penyewaan ${order.alatNama} telah ditandai selesai.`
+          : `Status pesanan ${order.alatNama} kini ${status}.`;
+  return { title, body };
+}
+
 export function SewaProvider({ children }: PropsWithChildren) {
   const { isAdmin, session } = useAuth();
-  const { pushInAppNotification } = useNotifications();
+  const { pushInAppNotification, sendRemoteNotificationToTarget } =
+    useNotifications();
   const [qrisImage, setQrisImageState] = useState<string | null>(null);
   const [pesananList, setPesananList] = useState<PesananSewa[]>([]);
 
   const prevOrdersRef = useRef<PesananSewa[]>([]);
   const hasLoadedRemoteRef = useRef(false);
+  const lastFetchAtRef = useRef(0);
+  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
 
-  const persistPesanan = useCallback(async (next: PesananSewa[]) => {
+  const persistPesanan = useCallback((next: PesananSewa[]) => {
     prevOrdersRef.current = next;
     setPesananList(next);
-    await writeStorage(PESANAN_STORAGE_KEY, JSON.stringify(next));
+    writeFastCache(
+      PESANAN_STORAGE_KEY,
+      JSON.stringify(stripLargeImagesForCache(next)),
+    );
   }, []);
 
   const notifyOrderChanges = useCallback(
@@ -189,22 +203,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
           (next.userId === currentUid ||
             next.penyewaEmail.toLowerCase() === currentEmail)
         ) {
-          const title =
-            next.status === "Disewa"
-              ? "Sewa Disetujui"
-              : next.status === "Ditolak"
-                ? "Sewa Ditolak"
-                : next.status === "Selesai"
-                  ? "Sewa Selesai"
-                  : "Status Sewa Diperbarui";
-          const body =
-            next.status === "Disewa"
-              ? `Penyewaan ${next.alatNama} (${next.jumlah} unit, ${next.hari} hari) telah disetujui Admin.`
-              : next.status === "Ditolak"
-                ? `Pengajuan sewa ${next.alatNama} ditolak oleh Admin.`
-                : next.status === "Selesai"
-                  ? `Penyewaan ${next.alatNama} telah ditandai selesai.`
-                  : `Status pesanan ${next.alatNama} kini ${next.status}.`;
+          const { title, body } = getOrderStatusNotifContent(next, next.status);
           void pushInAppNotification({
             type: "rent",
             title,
@@ -217,50 +216,78 @@ export function SewaProvider({ children }: PropsWithChildren) {
     [isAdmin, pushInAppNotification, session],
   );
 
-  const refreshSewa = useCallback(async () => {
-    try {
-      const [qrisRes, pesananRes] = await Promise.all([
-        supabase
-          .from("pengaturan_pembayaran")
-          .select("qris_image")
-          .eq("id", 1)
-          .maybeSingle(),
-        session
-          ? supabase
-              .from("pesanan_sewa")
-              .select(
-                "id, user_id, alat_id, alat_nama, alat_gambar, penyewa_nama, penyewa_email, jumlah, hari, total_harga, bukti_bayar, status, created_at",
-              )
-              .order("id", { ascending: false })
-          : Promise.resolve({ data: [], error: null }),
-      ]);
-
-      if (!qrisRes.error && qrisRes.data) {
-        const nextQris = qrisRes.data.qris_image ?? null;
-        setQrisImageState(nextQris);
-        await writeStorage(QRIS_STORAGE_KEY, nextQris);
+  const refreshSewa = useCallback(
+    async (force = false) => {
+      if (inFlightRefreshRef.current) {
+        return inFlightRefreshRef.current;
+      }
+      if (
+        !force &&
+        lastFetchAtRef.current > 0 &&
+        Date.now() - lastFetchAtRef.current < REFRESH_COOLDOWN_MS
+      ) {
+        return;
       }
 
-      if (!pesananRes.error && Array.isArray(pesananRes.data)) {
-        const mapped = (pesananRes.data as PesananRow[]).map(mapRowToPesanan);
-        notifyOrderChanges(mapped);
-        await persistPesanan(mapped);
-        hasLoadedRemoteRef.current = true;
-      }
-    } catch {
-      // Gunakan cache lokal jika server belum terjangkau
-    }
-  }, [notifyOrderChanges, persistPesanan, session]);
+      const task = (async () => {
+        try {
+          const [qrisRes, pesananRes] = await Promise.all([
+            supabase
+              .from("pengaturan_pembayaran")
+              .select("qris_image")
+              .eq("id", 1)
+              .maybeSingle(),
+            session
+              ? supabase
+                  .from("pesanan_sewa")
+                  .select(
+                    "id, user_id, alat_id, alat_nama, alat_gambar, penyewa_nama, penyewa_email, jumlah, hari, total_harga, bukti_bayar, status, created_at",
+                  )
+                  .order("id", { ascending: false })
+                  .limit(PESANAN_FETCH_LIMIT)
+              : Promise.resolve({ data: [], error: null }),
+          ]);
+
+          lastFetchAtRef.current = Date.now();
+
+          if (!qrisRes.error && qrisRes.data) {
+            const nextQris = qrisRes.data.qris_image ?? null;
+            setQrisImageState(nextQris);
+            if (!nextQris || !nextQris.startsWith("data:") || nextQris.length <= 4096) {
+              writeFastCache(QRIS_STORAGE_KEY, nextQris);
+            }
+          }
+
+          if (!pesananRes.error && Array.isArray(pesananRes.data)) {
+            const mapped = (pesananRes.data as PesananRow[]).map(
+              mapRowToPesanan,
+            );
+            notifyOrderChanges(mapped);
+            persistPesanan(mapped);
+            hasLoadedRemoteRef.current = true;
+          }
+        } catch {
+          // Gunakan cache lokal jika server belum terjangkau
+        } finally {
+          inFlightRefreshRef.current = null;
+        }
+      })();
+
+      inFlightRefreshRef.current = task;
+      return task;
+    },
+    [notifyOrderChanges, persistPesanan, session],
+  );
 
   useEffect(() => {
     let isMounted = true;
     void Promise.all([
-      readStorage(QRIS_STORAGE_KEY),
-      readStorage(PESANAN_STORAGE_KEY),
+      readFastCache(QRIS_STORAGE_KEY),
+      readFastCache(PESANAN_STORAGE_KEY),
     ]).then(([storedQris, storedPesanan]) => {
       if (!isMounted) return;
       if (storedQris) setQrisImageState(storedQris);
-      if (storedPesanan && session) {
+      if (storedPesanan && session && lastFetchAtRef.current === 0) {
         try {
           const parsed: unknown = JSON.parse(storedPesanan);
           if (Array.isArray(parsed)) {
@@ -280,12 +307,13 @@ export function SewaProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     hasLoadedRemoteRef.current = false;
+    lastFetchAtRef.current = 0;
     if (!session) {
       prevOrdersRef.current = [];
       setPesananList([]);
       return;
     }
-    void refreshSewa();
+    void refreshSewa(true);
   }, [refreshSewa, session]);
 
   useEffect(() => {
@@ -315,18 +343,18 @@ export function SewaProvider({ children }: PropsWithChildren) {
       if (payload.eventType === "DELETE") {
         const deletedId = Number(payload.old?.id);
         if (Number.isFinite(deletedId)) {
-          void persistPesanan(
+          persistPesanan(
             prevOrdersRef.current.filter((item) => item.id !== deletedId),
           );
         } else {
-          void refreshSewa();
+          void refreshSewa(true);
         }
         return;
       }
 
       const row = payload.new as Partial<PesananRow>;
       if (!row || typeof row.id !== "number") {
-        void refreshSewa();
+        void refreshSewa(true);
         return;
       }
 
@@ -336,7 +364,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
         ...prevOrdersRef.current.filter((item) => item.id !== mapped.id),
       ].sort((a, b) => b.id - a.id);
       notifyOrderChanges(next);
-      void persistPesanan(next);
+      persistPesanan(next);
     };
 
     const handleQrisPayload = (payload: {
@@ -347,13 +375,12 @@ export function SewaProvider({ children }: PropsWithChildren) {
           ? payload.new.qris_image
           : null;
       setQrisImageState(nextQris);
-      void writeStorage(QRIS_STORAGE_KEY, nextQris);
+      if (!nextQris || !nextQris.startsWith("data:") || nextQris.length <= 4096) {
+        writeFastCache(QRIS_STORAGE_KEY, nextQris);
+      }
     };
 
     const setupChannel = async () => {
-      if (session?.access_token) {
-        await supabase.realtime.setAuth(session.access_token);
-      }
       if (isCancelled) return;
 
       const channel = supabase.channel(
@@ -387,7 +414,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
       activeChannel = channel.subscribe((status) => {
         isRealtimeSubscribed = status === "SUBSCRIBED";
         if (status === "SUBSCRIBED") {
-          void refreshSewa();
+          void refreshSewa(false);
         }
       });
     };
@@ -397,7 +424,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
     const appStateSub = AppState.addEventListener("change", (state) => {
       appStateCurrent = state;
       if (state === "active") {
-        void refreshSewa();
+        void refreshSewa(false);
       }
     });
 
@@ -405,7 +432,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
     if (Platform.OS === "web" && typeof BroadcastChannel !== "undefined") {
       bc = new BroadcastChannel(SEWA_BROADCAST_CHANNEL);
       bc.onmessage = () => {
-        void refreshSewa();
+        void refreshSewa(true);
       };
     }
 
@@ -414,7 +441,7 @@ export function SewaProvider({ children }: PropsWithChildren) {
         typeof document !== "undefined" &&
         document.visibilityState === "visible"
       ) {
-        void refreshSewa();
+        void refreshSewa(false);
       }
     };
 
@@ -425,12 +452,12 @@ export function SewaProvider({ children }: PropsWithChildren) {
     let lastFallbackSync = Date.now();
     const fallbackTimer = setInterval(() => {
       if (!isForeground()) return;
-      const intervalMs = isRealtimeSubscribed ? 12000 : 3000;
+      const intervalMs = isRealtimeSubscribed ? 30000 : 5000;
       if (Date.now() - lastFallbackSync >= intervalMs) {
         lastFallbackSync = Date.now();
-        void refreshSewa();
+        void refreshSewa(false);
       }
-    }, 3000);
+    }, 5000);
 
     return () => {
       isCancelled = true;
@@ -452,9 +479,13 @@ export function SewaProvider({ children }: PropsWithChildren) {
   ]);
 
   async function setQrisImage(uri: string | null) {
+    const resolvedUri = uri
+      ? await uploadMediaToSupabase(uri, "qris", "qris.jpg")
+      : null;
+
     const { error } = await supabase.from("pengaturan_pembayaran").upsert({
       id: 1,
-      qris_image: uri,
+      qris_image: resolvedUri,
       updated_at: new Date().toISOString(),
     });
 
@@ -465,8 +496,10 @@ export function SewaProvider({ children }: PropsWithChildren) {
       );
     }
 
-    setQrisImageState(uri);
-    await writeStorage(QRIS_STORAGE_KEY, uri);
+    setQrisImageState(resolvedUri);
+    if (!resolvedUri || !resolvedUri.startsWith("data:") || resolvedUri.length <= 4096) {
+      writeFastCache(QRIS_STORAGE_KEY, resolvedUri);
+    }
     broadcastSewaSync();
   }
 
@@ -478,22 +511,31 @@ export function SewaProvider({ children }: PropsWithChildren) {
         ? session.user.id
         : null;
 
+    const [buktiUrl, gambarUrl] = await Promise.all([
+      input.buktiBayar
+        ? uploadMediaToSupabase(input.buktiBayar, "bukti-bayar", "bukti.jpg")
+        : Promise.resolve(null),
+      uploadMediaToSupabase(input.alatGambar, "alat", "alat.jpg"),
+    ]);
+
     const { data, error } = await supabase
       .from("pesanan_sewa")
       .insert({
         user_id: userId,
         alat_id: input.alatId,
         alat_nama: input.alatNama,
-        alat_gambar: input.alatGambar,
+        alat_gambar: gambarUrl,
         penyewa_nama: input.penyewaNama,
         penyewa_email: input.penyewaEmail,
         jumlah: input.jumlah,
         hari: input.hari,
         total_harga: input.totalHarga,
-        bukti_bayar: input.buktiBayar ?? null,
+        bukti_bayar: buktiUrl,
         status: "Menunggu Verifikasi",
       })
-      .select("id, user_id, status, created_at")
+      .select(
+        "id, user_id, alat_id, alat_nama, alat_gambar, penyewa_nama, penyewa_email, jumlah, hari, total_harga, bukti_bayar, status, created_at",
+      )
       .single();
 
     if (error || !data) {
@@ -503,32 +545,21 @@ export function SewaProvider({ children }: PropsWithChildren) {
       );
     }
 
-    const row = data as {
-      id: number;
-      user_id: string | null;
-      status: StatusSewa;
-      created_at: string;
-    };
-    const created: PesananSewa = {
-      id: row.id,
-      userId: row.user_id,
-      alatId: input.alatId,
-      alatNama: input.alatNama,
-      alatGambar: input.alatGambar,
-      penyewaNama: input.penyewaNama,
-      penyewaEmail: input.penyewaEmail,
-      jumlah: input.jumlah,
-      hari: input.hari,
-      totalHarga: input.totalHarga,
-      buktiBayar: input.buktiBayar,
-      status: row.status,
-      createdAt: new Date(row.created_at).toLocaleString("id-ID"),
-    };
-    void persistPesanan([
+    const created = mapRowToPesanan(data as PesananRow);
+    persistPesanan([
       created,
       ...prevOrdersRef.current.filter((item) => item.id !== created.id),
     ]);
     broadcastSewaSync();
+
+    void sendRemoteNotificationToTarget({
+      targetRole: "admin",
+      type: "rent",
+      title: "Pesanan Sewa Baru",
+      body: `${created.penyewaNama} mengajukan sewa ${created.alatNama} (${created.jumlah} unit, ${created.hari} hari).`,
+      route: "/admin?tab=pesanan",
+    });
+
     return created;
   }
 
@@ -550,14 +581,25 @@ export function SewaProvider({ children }: PropsWithChildren) {
     }
 
     const updated = mapRowToPesanan(data as PesananRow);
-    await persistPesanan(
+    persistPesanan(
       prevOrdersRef.current.map((item) => (item.id === id ? updated : item)),
     );
     broadcastSewaSync();
+
+    const { title, body } = getOrderStatusNotifContent(updated, status);
+    void sendRemoteNotificationToTarget({
+      targetRole: "user",
+      targetUserId: updated.userId ?? null,
+      targetEmail: updated.penyewaEmail,
+      type: "rent",
+      title,
+      body,
+      route: "/pesanan",
+    });
   }
 
   async function clearPesanan() {
-    await persistPesanan([]);
+    persistPesanan([]);
   }
 
   return (
