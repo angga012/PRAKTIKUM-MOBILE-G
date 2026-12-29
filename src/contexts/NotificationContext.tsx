@@ -642,16 +642,6 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     [],
   );
 
-  const showToastBanner = useCallback((item: AppNotificationItem) => {
-    setActiveToast(item);
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = setTimeout(() => {
-      setActiveToast(null);
-    }, 3600);
-  }, []);
-
   const triggerLocalPushSafely = useCallback((input: {
     title: string;
     body: string;
@@ -690,9 +680,8 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       };
 
       const nextInbox = [newItem, ...inboxRef.current].slice(0, MAX_INBOX_ITEMS);
-      // Tampilkan toast & simpan ke state langsung tanpa menunggu penulisan disk
+      // Simpan notifikasi untuk sinkronisasi; tampilkan melalui notifikasi perangkat.
       persistInbox(nextInbox);
-      showToastBanner(newItem);
 
       if (input.sendLocalPush !== false) {
         triggerLocalPushSafely(input);
@@ -716,7 +705,6 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       isDuplicateRecentNotification,
       persistInbox,
       session?.user.id,
-      showToastBanner,
       triggerLocalPushSafely,
     ],
   );
@@ -753,7 +741,6 @@ export function NotificationProvider({ children }: PropsWithChildren) {
               !item.read &&
               !isDuplicateRecentNotification(item.title, item.body)
             ) {
-              showToastBanner(item);
               triggerLocalPushSafely(item);
             }
           }
@@ -799,7 +786,6 @@ export function NotificationProvider({ children }: PropsWithChildren) {
           ].slice(0, MAX_INBOX_ITEMS);
           persistInbox(next);
           if (!isDuplicateRecentNotification(mapped.title, mapped.body)) {
-            showToastBanner(mapped);
             triggerLocalPushSafely(mapped);
           }
         },
@@ -821,7 +807,6 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     isDuplicateRecentNotification,
     persistInbox,
     session?.user.id,
-    showToastBanner,
     triggerLocalPushSafely,
   ]);
 

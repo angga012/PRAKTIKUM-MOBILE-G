@@ -1717,6 +1717,9 @@ export default function DetailScreen() {
                                   isMine
                                     ? styles.chatBubbleMine
                                     : styles.chatBubbleOther,
+                                  (msg.attachmentType === "file" ||
+                                    msg.attachmentType === "location") &&
+                                    styles.chatBubbleAttachment,
                                 ]}
                               >
                                 {!isMine && (
@@ -3608,6 +3611,9 @@ const styles = StyleSheet.create({
     boxShadow: "0px 2px 6px rgba(24, 24, 27, 0.06)",
     elevation: 1,
   },
+  chatBubbleAttachment: {
+    width: 250,
+  },
   chatBubbleMine: {
     backgroundColor: "#18181B",
     borderTopRightRadius: 4,
@@ -3651,17 +3657,18 @@ const styles = StyleSheet.create({
     backgroundColor: "#F4F4F5",
   },
   waAttachmentImage: {
-    width: 210,
-    height: 165,
+    width: 148,
+    height: 112,
     borderRadius: 12,
   },
   waFileCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    width: "100%",
+    gap: 8,
     backgroundColor: "#F7F5F4",
     borderRadius: 12,
-    padding: 9,
+    padding: 7,
     minWidth: 0,
     maxWidth: "100%",
   },
@@ -3669,8 +3676,8 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.14)",
   },
   waFileIconBox: {
-    width: 36,
-    height: 36,
+    width: 30,
+    height: 30,
     borderRadius: 10,
     backgroundColor: "#FFFFFF",
     alignItems: "center",
@@ -3682,16 +3689,17 @@ const styles = StyleSheet.create({
   waLocationCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    width: "100%",
+    gap: 8,
     backgroundColor: "#F7F5F4",
     borderRadius: 12,
-    padding: 9,
+    padding: 7,
     minWidth: 0,
     maxWidth: "100%",
   },
   waLocationIconBox: {
-    width: 36,
-    height: 36,
+    width: 30,
+    height: 30,
     borderRadius: 10,
     backgroundColor: "#FFFFFF",
     alignItems: "center",

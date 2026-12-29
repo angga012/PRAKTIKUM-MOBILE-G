@@ -17,15 +17,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAlat } from "@/contexts/AlatContext";
 import { useAuth } from "@/contexts/AuthContexts";
 import { useFavorites } from "@/contexts/FavoritesContext";
-import {
-  useNotifications,
-  type AppNotificationItem,
-} from "@/contexts/NotificationContext";
+import { useNotifications } from "@/contexts/NotificationContext";
 import { useSewa } from "@/contexts/SewaContext";
 import {
   computeOrderDueDateMs,
   formatDueCountdownLabel,
-  resolveNotificationRoute,
 } from "@/lib/notifications";
 import { useResponsive } from "@/hooks/use-responsive";
 
@@ -37,17 +33,11 @@ export default function NotificationsScreen() {
   const { isAlatLiked } = useFavorites();
   const { pesananList, refreshSewa } = useSewa();
   const {
-    inbox,
-    unreadCount,
     reminderPrefs,
     isStockWatched,
     updateReminderPref,
-    markAsRead,
-    markAllAsRead,
-    clearInbox,
   } = useNotifications();
 
-  const [activeTab, setActiveTab] = useState<"inbox" | "push">("inbox");
   const [feedback, setFeedback] = useState<string | null>(null);
 
   useFocusEffect(
@@ -101,16 +91,6 @@ export default function NotificationsScreen() {
     }
   };
 
-  const handleOpenInboxItem = (item: AppNotificationItem) => {
-    void markAsRead(item.id);
-    if (item.route) {
-      resolveNotificationRoute({
-        route: item.route,
-        ...(item.params ?? {}),
-      });
-    }
-  };
-
   const topPadding = getTopPadding(insets.top, 18, 16);
 
   return (
@@ -135,41 +115,11 @@ export default function NotificationsScreen() {
             <Ionicons name="arrow-back" size={22} color="#18181B" />
           </Pressable>
 
-          <Text style={styles.headerTitle}>Notifikasi</Text>
+          <Text style={styles.headerTitle}>Pengingat Perangkat</Text>
 
           <View style={styles.headerSpacer} />
         </View>
 
-        <View style={[styles.tabWrap, { marginHorizontal: paddingX }]}>
-          <Pressable
-            onPress={() => setActiveTab("inbox")}
-            style={[styles.tabBtn, activeTab === "inbox" && styles.tabBtnActive]}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "inbox" && styles.tabTextActive,
-              ]}
-            >
-              Kotak Masuk ({inbox.length})
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setActiveTab("push")}
-            style={[styles.tabBtn, activeTab === "push" && styles.tabBtnActive]}
-          >
-            <Text
-              style={[
-                styles.tabText,
-                activeTab === "push" && styles.tabTextActive,
-              ]}
-            >
-              Push & Pengingat
-            </Text>
-          </Pressable>
-        </View>
-
-        {activeTab === "push" ? (
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
@@ -588,119 +538,6 @@ export default function NotificationsScreen() {
               )}
             </View>
           </ScrollView>
-        ) : inbox.length === 0 ? (
-          <View style={styles.emptyWrapper}>
-            <View style={styles.mailboxIllustration}>
-              <View style={styles.mailboxFlagPole}>
-                <View style={styles.mailboxFlagHead} />
-              </View>
-              <View style={styles.mailboxBody}>
-                <View style={styles.mailboxFront}>
-                  <Ionicons name="checkmark" size={20} color="#FFFFFF" />
-                </View>
-                <View style={styles.mailboxSide} />
-              </View>
-              <View style={styles.mailboxPost} />
-            </View>
-
-            <Text style={styles.emptyTitle}>Belum ada notifikasi</Text>
-            <Text style={styles.emptySubtitle}>
-              Notifikasi akan muncul di sini setelah kamu menyukai atau berhasil
-              menyewa alat.
-            </Text>
-          </View>
-        ) : (
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.scrollContent}
-          >
-            <View style={[styles.listContent, { paddingHorizontal: paddingX }]}>
-              <View style={styles.listTopBar}>
-                <Text style={styles.listTopCount}>
-                  {unreadCount > 0
-                    ? `${unreadCount} belum dibaca`
-                    : `${inbox.length} notifikasi`}
-                </Text>
-
-                <View style={styles.listTopActions}>
-                  {unreadCount > 0 && (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => void markAllAsRead()}
-                      style={styles.topLinkBtn}
-                    >
-                      <Text style={styles.topLinkText}>Tandai Dibaca</Text>
-                    </Pressable>
-                  )}
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void clearInbox()}
-                    style={styles.topClearBtn}
-                  >
-                    <Text style={styles.topClearText}>Hapus Semua</Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              <View style={styles.inboxList}>
-                {inbox.map((item) => {
-                  const iconName: keyof typeof Ionicons.glyphMap =
-                    item.type === "like"
-                      ? "heart"
-                      : item.type === "rent"
-                        ? "checkmark-circle"
-                        : "notifications";
-                  const iconColor =
-                    item.type === "rent" ? "#16A34A" : "#18181B";
-                  const iconBg = item.type === "rent" ? "#ECFDF5" : "#F4F4F5";
-
-                  return (
-                    <Pressable
-                      key={item.id}
-                      accessibilityRole="button"
-                      onPress={() => handleOpenInboxItem(item)}
-                      style={({ pressed }) => [
-                        styles.inboxItem,
-                        !item.read && styles.inboxItemUnread,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.inboxIconCircle,
-                          { backgroundColor: iconBg },
-                        ]}
-                      >
-                        <Ionicons
-                          name={iconName}
-                          size={19}
-                          color={iconColor}
-                        />
-                      </View>
-
-                      <View style={styles.inboxItemBody}>
-                        <View style={styles.inboxItemTop}>
-                          <Text
-                            numberOfLines={1}
-                            style={styles.inboxItemTitle}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text style={styles.inboxItemTime}>
-                            {item.createdAt}
-                          </Text>
-                        </View>
-                        <Text style={styles.inboxItemText}>{item.body}</Text>
-                      </View>
-
-                      {!item.read && <View style={styles.unreadDot} />}
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          </ScrollView>
-        )}
       </View>
     </View>
   );

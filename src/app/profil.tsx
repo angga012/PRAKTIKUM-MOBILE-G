@@ -36,10 +36,10 @@ import {
   getKabupatenList,
   type DistrictOption,
 } from "@/Data/wilayah";
-import { pickImageFile } from "@/lib/imagePicker";
 import { useResponsive } from "@/hooks/use-responsive";
+import { pickImageFile } from "@/lib/imagePicker";
 
-type SectionKey = "pribadi" | "riwayat" | "perangkat" | "pengumuman";
+type SectionKey = "pribadi" | "perangkat" | "pengumuman";
 type RegionLevel = "kabupaten" | "kecamatan" | "kelurahan";
 
 function getInitials(name: string): string {
@@ -65,7 +65,7 @@ export default function ProfilScreen() {
     updateProfile,
   } = useAuth();
   const { refreshAlat } = useAlat();
-  const { pesananList, refreshSewa } = useSewa();
+  const { refreshSewa } = useSewa();
   const { getAllThreads, getAvatarForUser, refreshChat } = useChat();
   const isSigningOut = action === "signOut";
 
@@ -80,10 +80,7 @@ export default function ProfilScreen() {
   );
 
   const [openSection, setOpenSection] = useState<SectionKey | null>(
-    section === "pribadi" ||
-      section === "riwayat" ||
-      section === "perangkat" ||
-      section === "pengumuman"
+    section === "pribadi" || section === "perangkat" || section === "pengumuman"
       ? section
       : null,
   );
@@ -91,7 +88,6 @@ export default function ProfilScreen() {
   useEffect(() => {
     if (
       section === "pribadi" ||
-      section === "riwayat" ||
       section === "perangkat" ||
       section === "pengumuman"
     ) {
@@ -150,14 +146,6 @@ export default function ProfilScreen() {
     kelurahanOptions,
     regionSearchQuery,
   ]);
-  const normalizedUserEmail = userEmail.trim().toLowerCase();
-  const userId = session?.user.id;
-  const myOrders = pesananList.filter(
-    (order) =>
-      (userId && order.userId === userId) ||
-      order.penyewaEmail.trim().toLowerCase() === normalizedUserEmail,
-  );
-
   const toggleSection = (key: SectionKey) => {
     setOpenSection((prev) => (prev === key ? null : key));
   };
@@ -438,8 +426,8 @@ export default function ProfilScreen() {
 
               <View style={styles.nameRow}>
                 <Text style={[styles.name, !isMobile && { fontSize: 23 }]}>
-              {userName}
-            </Text>
+                  {userName}
+                </Text>
                 <MaterialCommunityIcons
                   name="check-decagram"
                   size={20}
@@ -664,7 +652,7 @@ export default function ProfilScreen() {
                             style={({ pressed }) => [
                               styles.editSaveBtn,
                               (pressed || isSavingProfile) &&
-                              styles.actionButtonMuted,
+                                styles.actionButtonMuted,
                             ]}
                           >
                             {isSavingProfile ? (
@@ -755,86 +743,6 @@ export default function ProfilScreen() {
                   </View>
                 )}
               </View>
-
-              {!isAdmin && (
-                <View style={styles.menuCard}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => toggleSection("riwayat")}
-                    style={({ pressed }) => [
-                      styles.menuRow,
-                      pressed && styles.rowPressed,
-                    ]}
-                  >
-                    <View style={styles.menuLeft}>
-                      <View style={styles.menuIconCircle}>
-                        <Ionicons
-                          name="pricetag-outline"
-                          size={19}
-                          color="#18181B"
-                        />
-                      </View>
-                      <Text style={styles.menuTitle}>
-                        Riwayat Sewa ({myOrders.length})
-                      </Text>
-                    </View>
-                    <Ionicons
-                      name={
-                        openSection === "riwayat"
-                          ? "chevron-down"
-                          : "chevron-forward"
-                      }
-                      size={18}
-                      color="#52525B"
-                    />
-                  </Pressable>
-
-                  {openSection === "riwayat" && (
-                    <View style={styles.accordionBody}>
-                      {myOrders.length === 0 ? (
-                        <Text style={styles.helperDescription}>
-                          Belum ada pengajuan sewa alat.
-                        </Text>
-                      ) : (
-                        myOrders.map((order, idx) => (
-                          <View
-                            key={order.id}
-                            style={[
-                              styles.infoItem,
-                              idx === myOrders.length - 1 &&
-                              styles.infoItemLast,
-                            ]}
-                          >
-                            <Text style={styles.value}>{order.alatNama}</Text>
-                            <Text style={styles.label}>
-                              {order.jumlah} unit × {order.hari} hari • Rp{" "}
-                              {order.totalHarga.toLocaleString("id-ID")}
-                            </Text>
-                            <Text style={styles.orderStatusLabel}>
-                              Status: {order.status}
-                            </Text>
-                          </View>
-                        ))
-                      )}
-
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => router.replace("/pesanan")}
-                        style={styles.inlineLinkBtn}
-                      >
-                        <Text style={styles.inlineLinkText}>
-                          Buka Halaman Sewa
-                        </Text>
-                        <Ionicons
-                          name="arrow-forward"
-                          size={14}
-                          color="#18181B"
-                        />
-                      </Pressable>
-                    </View>
-                  )}
-                </View>
-              )}
 
               <View style={styles.menuCard}>
                 <Pressable
@@ -928,35 +836,6 @@ export default function ProfilScreen() {
                       <AdminBroadcastCard embedded />
                     </View>
                   )}
-                </View>
-              )}
-
-              {isAdmin && (
-                <View style={styles.menuCard}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => router.push("/admin")}
-                    style={({ pressed }) => [
-                      styles.menuRow,
-                      pressed && styles.rowPressed,
-                    ]}
-                  >
-                    <View style={styles.menuLeft}>
-                      <View style={styles.menuIconCircle}>
-                        <Ionicons
-                          name="shield-checkmark-outline"
-                          size={19}
-                          color="#18181B"
-                        />
-                      </View>
-                      <Text style={styles.menuTitle}>Panel Admin</Text>
-                    </View>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={18}
-                      color="#52525B"
-                    />
-                  </Pressable>
                 </View>
               )}
 
@@ -1080,11 +959,7 @@ export default function ProfilScreen() {
                         {item}
                       </Text>
                       {isSelected && (
-                        <Ionicons
-                          name="checkmark"
-                          size={18}
-                          color="#FFFFFF"
-                        />
+                        <Ionicons name="checkmark" size={18} color="#FFFFFF" />
                       )}
                     </Pressable>
                   );

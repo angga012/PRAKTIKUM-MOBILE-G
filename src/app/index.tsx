@@ -20,7 +20,6 @@ import FloatingBottomNav from "../components/FloatingBottomNav";
 import { useAlat } from "../contexts/AlatContext";
 import { useAuth } from "../contexts/AuthContexts";
 import { useFavorites } from "../contexts/FavoritesContext";
-import { useNotifications } from "../contexts/NotificationContext";
 import { getToolTargetKey, useReviews } from "../contexts/ReviewContext";
 import { getApiTools, mapApiToolToAlat } from "../Data/api";
 import { useResponsive } from "../hooks/use-responsive";
@@ -68,7 +67,6 @@ export default function HomeScreen() {
   const { alatList, refreshAlat } = useAlat();
   const { isAlatLiked, toggleAlatLike, isApiToolLiked, toggleApiToolLike } =
     useFavorites();
-  const { unreadCount } = useNotifications();
   const { getAverageRating, refreshReviews } = useReviews();
 
   useFocusEffect(
@@ -342,7 +340,7 @@ export default function HomeScreen() {
             <View style={homeStyles.headerActions}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Buka halaman notifikasi"
+                accessibilityLabel="Buka pengaturan pengingat perangkat"
                 onPress={() => router.push("/notifications")}
                 style={({ pressed }) => [
                   homeStyles.notifButton,
@@ -354,13 +352,6 @@ export default function HomeScreen() {
                   size={21}
                   color="#18181B"
                 />
-                {unreadCount > 0 && (
-                  <View style={homeStyles.notifBadge}>
-                    <Text style={homeStyles.notifBadgeText}>
-                      {unreadCount > 99 ? "99+" : unreadCount}
-                    </Text>
-                  </View>
-                )}
               </Pressable>
             </View>
           </View>
