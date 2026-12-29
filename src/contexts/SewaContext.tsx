@@ -13,6 +13,11 @@ import { useAuth } from "@/contexts/AuthContexts";
 import { useNotifications } from "@/contexts/NotificationContext";
 import { readFastCache, writeFastCache } from "@/lib/fastCache";
 import { uploadMediaToSupabase } from "@/lib/mediaStorage";
+import {
+  computeOrderDueDateMs,
+  syncPendingApprovalReminder,
+  syncRentalDueReminders,
+} from "@/lib/notifications";
 import { supabase } from "@/lib/supabase";
 
 const PESANAN_STORAGE_KEY = "pesanan_sewa_v1";
@@ -41,6 +46,7 @@ export type PesananSewa = {
   buktiBayar?: string;
   status: StatusSewa;
   createdAt: string;
+  createdAtIso?: string;
 };
 
 type PesananRow = {
@@ -91,6 +97,7 @@ function mapRowToPesanan(row: PesananRow): PesananSewa {
     buktiBayar: row.bukti_bayar ?? undefined,
     status: row.status,
     createdAt: new Date(row.created_at).toLocaleString("id-ID"),
+    createdAtIso: row.created_at,
   };
 }
 
@@ -161,8 +168,11 @@ function getOrderStatusNotifContent(
 
 export function SewaProvider({ children }: PropsWithChildren) {
   const { isAdmin, session } = useAuth();
-  const { pushInAppNotification, sendRemoteNotificationToTarget } =
-    useNotifications();
+  const {
+    pushInAppNotification,
+    reminderPrefs,
+    sendRemoteNotificationToTarget,
+  } = useNotifications();
   const [qrisImage, setQrisImageState] = useState<string | null>(null);
   const [pesananList, setPesananList] = useState<PesananSewa[]>([]);
 
@@ -315,6 +325,92 @@ export function SewaProvider({ children }: PropsWithChildren) {
     }
     void refreshSewa(true);
   }, [refreshSewa, session]);
+
+  useEffect(() => {
+    if (!session || !hasLoadedRemoteRef.current) return;
+
+    const currentEmail = (session.user.email ?? "").trim().toLowerCase();
+    const currentUid = session.user.id;
+    const isMyOrder = (order: PesananSewa) =>
+      (currentUid && order.userId === currentUid) ||
+      order.penyewaEmail.trim().toLowerCase() === currentEmail;
+
+    const activeUserRentals = !isAdmin
+      ? pesananList.filter((o) => isMyOrder(o) && o.status === "Disewa")
+      : [];
+
+    void syncRentalDueReminders(
+      !isAdmin && reminderPrefs.dueDateReminder,
+      activeUserRentals,
+    );
+
+    const pendingOrders = isAdmin
+      ? pesananList.filter((o) => o.status === "Menunggu Verifikasi")
+      : pesananList.filter(
+          (o) => isMyOrder(o) && o.status === "Menunggu Verifikasi",
+        );
+
+    void syncPendingApprovalReminder({
+      enabled: reminderPrefs.pendingApprovalReminder,
+      isAdmin,
+      pendingCount: pendingOrders.length,
+      firstToolName: pendingOrders[0]?.alatNama,
+    });
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+
+    if (!isAdmin && reminderPrefs.dueDateReminder && activeUserRentals.length > 0) {
+      const now = Date.now();
+      for (const order of activeUserRentals) {
+        const dueMs = computeOrderDueDateMs(order);
+        if (!dueMs) continue;
+        const remainingMs = dueMs - now;
+        if (remainingMs <= 24 * 60 * 60 * 1000) {
+          const dedupKey = `due_alert_sent_${todayKey}_${order.id}`;
+          void readFastCache(dedupKey).then((alreadySent) => {
+            if (alreadySent) return;
+            writeFastCache(dedupKey, "1");
+            const isOverdue = remainingMs <= 0;
+            void pushInAppNotification({
+              type: "rent",
+              title: isOverdue
+                ? "Batas Pengembalian Alat Terlewati"
+                : "Pengingat Jatuh Tempo Sewa",
+              body: isOverdue
+                ? `Masa sewa ${order.alatNama} (${order.jumlah} unit) sudah jatuh tempo. Segera kembalikan alat.`
+                : `Masa sewa ${order.alatNama} (${order.jumlah} unit) berakhir kurang dari 24 jam lagi. Siapkan pengembalian alat.`,
+              route: "/pesanan",
+            });
+          });
+        }
+      }
+    }
+
+    if (
+      isAdmin &&
+      reminderPrefs.pendingApprovalReminder &&
+      pendingOrders.length > 0
+    ) {
+      const adminDedupKey = `admin_pending_alert_${todayKey}_${pendingOrders.length}`;
+      void readFastCache(adminDedupKey).then((alreadySent) => {
+        if (alreadySent) return;
+        writeFastCache(adminDedupKey, "1");
+        void pushInAppNotification({
+          type: "rent",
+          title: "Pesanan Belum Disetujui",
+          body: `Ada ${pendingOrders.length} pengajuan sewa (${pendingOrders[0].alatNama}) yang menunggu persetujuan Admin.`,
+          route: "/admin?tab=pesanan",
+        });
+      });
+    }
+  }, [
+    isAdmin,
+    pesananList,
+    pushInAppNotification,
+    reminderPrefs.dueDateReminder,
+    reminderPrefs.pendingApprovalReminder,
+    session,
+  ]);
 
   useEffect(() => {
     let isCancelled = false;

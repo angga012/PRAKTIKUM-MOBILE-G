@@ -88,12 +88,11 @@ export default function DetailScreen() {
     toggleApiToolLike,
     likedApiTools,
   } = useFavorites();
-  const { pushInAppNotification } = useNotifications();
+  const { isStockWatched, pushInAppNotification, toggleWatchStock } =
+    useNotifications();
   const {
     getReviewsForTool,
-    hasUserReviewedTool,
     refreshReviews,
-    addReview,
     replyToReview,
   } = useReviews();
   const {
@@ -168,7 +167,11 @@ export default function DetailScreen() {
   ]);
 
   const initialTab: DetailTab =
-    params.tab === "reviews" || params.tab === "chat" ? params.tab : "detail";
+    params.tab === "chat"
+      ? "chat"
+      : isAdmin && params.tab === "reviews"
+        ? "reviews"
+        : "detail";
 
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [activeSlide, setActiveSlide] = useState(0);
@@ -176,21 +179,25 @@ export default function DetailScreen() {
   const galleryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   useEffect(() => {
-    if (
-      params.tab === "detail" ||
-      params.tab === "reviews" ||
-      params.tab === "chat"
-    ) {
-      setActiveTab(params.tab);
+    if (params.tab === "chat") {
+      setActiveTab("chat");
+    } else if (params.tab === "reviews") {
+      setActiveTab(isAdmin ? "reviews" : "detail");
+    } else if (params.tab === "detail") {
+      setActiveTab("detail");
     }
-  }, [params.tab]);
+  }, [isAdmin, params.tab]);
+
+  useEffect(() => {
+    if (!isAdmin && activeTab === "reviews") {
+      setActiveTab("detail");
+    }
+  }, [activeTab, isAdmin]);
 
   const [selectedStarFilter, setSelectedStarFilter] = useState<number | null>(
     null,
   );
-  const [newReviewText, setNewReviewText] = useState("");
-  const [newReviewRating, setNewReviewRating] = useState(5);
-  const [isSavingReview, setIsSavingReview] = useState(false);
+  const [showAllDetailReviews, setShowAllDetailReviews] = useState(false);
 
   const [replyingReviewId, setReplyingReviewId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
@@ -222,14 +229,6 @@ export default function DetailScreen() {
     [alat, getReviewsForTool, targetKey],
   );
 
-  const userHasReviewed = useMemo(
-    () =>
-      !isAdmin && alat
-        ? hasUserReviewedTool(targetKey, currentUserEmail, currentUserId)
-        : false,
-    [alat, currentUserEmail, currentUserId, hasUserReviewedTool, isAdmin, targetKey],
-  );
-
   const matchingOrdersForTool = useMemo(() => {
     if (!alat) return [];
     return pesananList.filter((order) =>
@@ -250,17 +249,10 @@ export default function DetailScreen() {
     );
   }, [currentUserEmail, currentUserId, isAdmin, matchingOrdersForTool]);
 
-  const userHasRented = useMemo(
-    () =>
-      userOrdersForTool.some(
-        (order) => order.status === "Disewa" || order.status === "Selesai",
-      ),
-    [userOrdersForTool],
-  );
-
   useEffect(() => {
     setSelectedThreadKey(params.threadKey ? String(params.threadKey) : null);
     setAttachMenuOpen(false);
+    setShowAllDetailReviews(false);
   }, [params.threadKey, targetKey]);
 
   const chatThreads = useMemo(
@@ -374,6 +366,7 @@ export default function DetailScreen() {
   }
 
   const liked = isApiItem ? isApiToolLiked(alat.id) : isAlatLiked(alat.id);
+  const stockWatched = !isAdmin && alat.stok <= 0 ? isStockWatched(alat.id) : false;
   const jumlahNum = Math.max(0, Number(jumlahText) || 0);
   const hariNum = Math.max(1, Number(hariText) || 1);
   const totalHarga = alat.hargaSewa * jumlahNum * hariNum;
@@ -402,6 +395,18 @@ export default function DetailScreen() {
     : isWeb
       ? 36
       : Math.max(insets.bottom + 24, 30);
+
+  async function handleToggleStockReminder() {
+    if (!alat || isAdmin) return;
+    const active = await toggleWatchStock(alat.id, alat.nama);
+    if (active) {
+      setSuccessMsg(
+        `Pengingat aktif! Anda akan menerima notifikasi saat ${alat.nama} sudah ready.`,
+      );
+    } else {
+      setSuccessMsg(null);
+    }
+  }
 
   function openRentModal() {
     setJumlahText("1");
@@ -488,29 +493,6 @@ export default function DetailScreen() {
       );
     } finally {
       setIsSubmitting(false);
-    }
-  }
-
-  async function handleAddReview() {
-    if (!alat || isAdmin || isSavingReview) return;
-    const trimmed = newReviewText.trim();
-    if (!trimmed) return;
-    setIsSavingReview(true);
-    try {
-      await addReview({
-        targetKey,
-        alatId: alat.id,
-        alatNama: alat.nama,
-        rating: newReviewRating,
-        comment: trimmed,
-      });
-      setNewReviewText("");
-      setNewReviewRating(5);
-      setSelectedStarFilter(null);
-    } catch (error) {
-      showActionError("Ulasan gagal dikirim", error);
-    } finally {
-      setIsSavingReview(false);
     }
   }
 
@@ -685,98 +667,132 @@ export default function DetailScreen() {
       <StatusBar style="dark" />
       <View style={styles.container}>
         <View style={[styles.header, { paddingTop: topPadding }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Kembali"
-            style={({ pressed }) => [
-              styles.circleIconBtn,
-              pressed && styles.pressed,
-            ]}
-            onPress={handleKembali}
-          >
-            <Ionicons name="arrow-back" size={20} color="#111827" />
-          </Pressable>
-
-          <Text style={styles.headerTitle}>Detail</Text>
-
-          {!isAdmin ? (
+          <View style={!isAdmin ? styles.headerSideWide : styles.headerSide}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                liked ? `Hapus ${alat.nama} dari disukai` : `Sukai ${alat.nama}`
-              }
-              accessibilityState={{ selected: liked }}
-              onPress={() => {
-                if (isApiItem && apiTool) {
-                  void toggleApiToolLike(apiTool);
-                } else {
-                  void toggleAlatLike(alat.id);
-                }
-              }}
+              accessibilityLabel="Kembali"
               style={({ pressed }) => [
                 styles.circleIconBtn,
                 pressed && styles.pressed,
               ]}
+              onPress={handleKembali}
             >
-              <Ionicons
-                name={liked ? "heart" : "heart-outline"}
-                size={20}
-                color="#18181B"
-              />
+              <Ionicons name="arrow-back" size={20} color="#111827" />
             </Pressable>
+          </View>
+
+          <Text style={styles.headerTitle}>
+            {!isAdmin && activeTab === "chat" ? "Chat Admin" : "Detail"}
+          </Text>
+
+          {!isAdmin ? (
+            <View style={styles.headerActionsRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  activeTab === "chat" ? "Kembali ke Detail" : "Chat Admin"
+                }
+                accessibilityState={{ selected: activeTab === "chat" }}
+                onPress={() =>
+                  setActiveTab((prev) => (prev === "chat" ? "detail" : "chat"))
+                }
+                style={({ pressed }) => [
+                  styles.circleIconBtn,
+                  activeTab === "chat" && styles.circleIconBtnActive,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    activeTab === "chat"
+                      ? "chatbubble-ellipses"
+                      : "chatbubble-ellipses-outline"
+                  }
+                  size={20}
+                  color={activeTab === "chat" ? "#FFFFFF" : "#18181B"}
+                />
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  liked ? `Hapus ${alat.nama} dari disukai` : `Sukai ${alat.nama}`
+                }
+                accessibilityState={{ selected: liked }}
+                onPress={() => {
+                  if (isApiItem && apiTool) {
+                    void toggleApiToolLike(apiTool);
+                  } else {
+                    void toggleAlatLike(alat.id);
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.circleIconBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons
+                  name={liked ? "heart" : "heart-outline"}
+                  size={20}
+                  color="#18181B"
+                />
+              </Pressable>
+            </View>
           ) : (
             <View style={styles.headerSpacer} />
           )}
         </View>
 
-        <View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.tabsRow}
-          >
-            {[
-              { key: "detail" as const, label: "Detail" },
-              {
-                key: "reviews" as const,
-                label: "Ulasan",
-                count: reviews.length,
-              },
-              {
-                key: "chat" as const,
-                label: isAdmin ? "Chat User" : "Chat Admin",
-                count: chatCount,
-              },
-            ].map((tab) => {
-              const isActive = activeTab === tab.key;
-              return (
-                <Pressable
-                  key={tab.key}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: isActive }}
-                  onPress={() => setActiveTab(tab.key)}
-                  style={({ pressed }) => [
-                    styles.tabPill,
-                    isActive && styles.tabPillActive,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.tabPillText,
-                      isActive && styles.tabPillTextActive,
+        {isAdmin && (
+          <View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tabsRow}
+            >
+              {[
+                { key: "detail" as const, label: "Detail" },
+                {
+                  key: "reviews" as const,
+                  label: "Ulasan",
+                  count: reviews.length,
+                },
+                {
+                  key: "chat" as const,
+                  label: "Chat User",
+                  count: chatCount,
+                },
+              ].map((tab) => {
+                const isActive = activeTab === tab.key;
+                return (
+                  <Pressable
+                    key={tab.key}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isActive }}
+                    onPress={() => setActiveTab(tab.key)}
+                    style={({ pressed }) => [
+                      styles.tabPill,
+                      isActive && styles.tabPillActive,
+                      pressed && styles.pressed,
                     ]}
                   >
-                    {tab.label}
-                  </Text>
-                  {typeof tab.count === "number" && (
-                    <Text style={styles.tabPillCount}>{tab.count}</Text>
-                  )}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
+                    <Text
+                      style={[
+                        styles.tabPillText,
+                        isActive && styles.tabPillTextActive,
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                    {typeof tab.count === "number" && (
+                      <Text style={styles.tabPillCount}>{tab.count}</Text>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
 
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -926,76 +942,267 @@ export default function DetailScreen() {
 
                 <View style={styles.reviewsPreviewBlock}>
                   <View style={styles.reviewsHeader}>
-                    <Text style={styles.sectionLabel}>Ulasan</Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => setActiveTab("reviews")}
-                    >
-                      <Text style={styles.seeAllText}>
-                        Lihat semua ({reviews.length})
-                      </Text>
-                    </Pressable>
+                    <Text style={styles.sectionLabel}>
+                      Ulasan ({reviews.length})
+                    </Text>
+                    {isAdmin ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setActiveTab("reviews")}
+                      >
+                        <Text style={styles.seeAllText}>
+                          Lihat semua ({reviews.length})
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      reviews.length > 0 && (
+                        <View style={styles.ratingSummaryPill}>
+                          <Ionicons name="star" size={14} color="#FACC15" />
+                          <Text style={styles.ratingSummaryText}>
+                            {ratingSummary.average}
+                          </Text>
+                        </View>
+                      )
+                    )}
                   </View>
 
-                  {topReview ? (
-                    <View style={styles.reviewItem}>
-                      <View style={styles.reviewTopRow}>
-                        <View style={styles.reviewAuthorRow}>
-                          <View style={styles.reviewerAvatar}>
-                            <Text style={styles.reviewerInitials}>
-                              {getInitials(topReview.author)}
-                            </Text>
-                          </View>
-                          <Text style={styles.reviewerName}>
-                            {topReview.author}
-                          </Text>
-                        </View>
-                        <View style={styles.ratingInline}>
-                          <Text style={styles.ratingText}>
-                            {topReview.rating}/5
-                          </Text>
-                          <Ionicons name="star" size={14} color="#FACC15" />
-                        </View>
-                      </View>
-                      <Text style={styles.reviewSnippet} numberOfLines={2}>
-                        {topReview.comment}
-                      </Text>
-                      {topReview.adminReply && (
-                        <View style={styles.adminReplyBox}>
-                          <View style={styles.adminReplyHeader}>
-                            <View style={styles.adminReplyBadge}>
-                              <Ionicons
-                                name="shield-checkmark"
-                                size={12}
-                                color="#18181B"
-                              />
-                              <Text style={styles.adminReplyBadgeText}>
-                                Balasan Admin
+                  {isAdmin ? (
+                    topReview ? (
+                      <View style={styles.reviewItem}>
+                        <View style={styles.reviewTopRow}>
+                          <View style={styles.reviewAuthorRow}>
+                            <View style={styles.reviewerAvatar}>
+                              <Text style={styles.reviewerInitials}>
+                                {getInitials(topReview.author)}
                               </Text>
                             </View>
-                            {topReview.adminReplyAt && (
-                              <Text style={styles.adminReplyDate}>
-                                {topReview.adminReplyAt}
-                              </Text>
-                            )}
+                            <Text style={styles.reviewerName}>
+                              {topReview.author}
+                            </Text>
                           </View>
-                          <Text style={styles.adminReplyText} numberOfLines={2}>
-                            {topReview.adminReply}
-                          </Text>
+                          <View style={styles.ratingInline}>
+                            <Text style={styles.ratingText}>
+                              {topReview.rating}/5
+                            </Text>
+                            <Ionicons name="star" size={14} color="#FACC15" />
+                          </View>
                         </View>
-                      )}
-                    </View>
-                  ) : (
+                        <Text style={styles.reviewSnippet} numberOfLines={2}>
+                          {topReview.comment}
+                        </Text>
+                        {topReview.adminReply && (
+                          <View style={styles.adminReplyBox}>
+                            <View style={styles.adminReplyHeader}>
+                              <View style={styles.adminReplyBadge}>
+                                <Ionicons
+                                  name="shield-checkmark"
+                                  size={12}
+                                  color="#18181B"
+                                />
+                                <Text style={styles.adminReplyBadgeText}>
+                                  Balasan Admin
+                                </Text>
+                              </View>
+                              {topReview.adminReplyAt && (
+                                <Text style={styles.adminReplyDate}>
+                                  {topReview.adminReplyAt}
+                                </Text>
+                              )}
+                            </View>
+                            <Text
+                              style={styles.adminReplyText}
+                              numberOfLines={2}
+                            >
+                              {topReview.adminReply}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    ) : (
+                      <Text style={styles.reviewSnippet}>
+                        Belum ada ulasan dari pengguna.
+                      </Text>
+                    )
+                  ) : reviews.length === 0 ? (
                     <Text style={styles.reviewSnippet}>
                       Belum ada ulasan dari pengguna.
                     </Text>
+                  ) : (
+                    <>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.starFilterRow}
+                      >
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => setSelectedStarFilter(null)}
+                          style={[
+                            styles.starFilterChip,
+                            selectedStarFilter === null &&
+                            styles.starFilterChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.starFilterText,
+                              selectedStarFilter === null &&
+                              styles.starFilterTextActive,
+                            ]}
+                          >
+                            Semua ({reviews.length})
+                          </Text>
+                        </Pressable>
+
+                        {[5, 4, 3, 2, 1].map((star) => {
+                          const active = selectedStarFilter === star;
+                          return (
+                            <Pressable
+                              key={star}
+                              accessibilityRole="button"
+                              onPress={() =>
+                                setSelectedStarFilter(active ? null : star)
+                              }
+                              style={[
+                                styles.starFilterChip,
+                                active && styles.starFilterChipActive,
+                              ]}
+                            >
+                              <Ionicons
+                                name="star"
+                                size={13}
+                                color={active ? "#FACC15" : "#F59E0B"}
+                              />
+                              <Text
+                                style={[
+                                  styles.starFilterText,
+                                  active && styles.starFilterTextActive,
+                                ]}
+                              >
+                                {star} ({ratingSummary.counts[star] ?? 0})
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+
+                      <View style={styles.listGap}>
+                        {filteredReviews.length === 0 ? (
+                          <View style={styles.emptyFilterBox}>
+                            <Ionicons
+                              name="star-outline"
+                              size={24}
+                              color="#9CA3AF"
+                            />
+                            <Text style={styles.emptyFilterText}>
+                              Belum ada ulasan dengan {selectedStarFilter}{" "}
+                              bintang.
+                            </Text>
+                            <Pressable
+                              onPress={() => setSelectedStarFilter(null)}
+                              style={styles.resetFilterPill}
+                            >
+                              <Text style={styles.resetFilterPillText}>
+                                Tampilkan Semua
+                              </Text>
+                            </Pressable>
+                          </View>
+                        ) : (
+                          <>
+                            {(showAllDetailReviews ||
+                              selectedStarFilter !== null
+                              ? filteredReviews
+                              : filteredReviews.slice(0, 3)
+                            ).map((rev) => (
+                              <View key={rev.id} style={styles.listCard}>
+                                <View style={styles.reviewTopRow}>
+                                  <View style={styles.reviewAuthorRow}>
+                                    <View style={styles.reviewerAvatar}>
+                                      <Text style={styles.reviewerInitials}>
+                                        {getInitials(rev.author)}
+                                      </Text>
+                                    </View>
+                                    <View>
+                                      <Text style={styles.reviewerName}>
+                                        {rev.author}
+                                      </Text>
+                                      <Text style={styles.reviewDate}>
+                                        {rev.date}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                  <View style={styles.ratingInline}>
+                                    <Text style={styles.ratingText}>
+                                      {rev.rating}/5
+                                    </Text>
+                                    <Ionicons
+                                      name="star"
+                                      size={14}
+                                      color="#FACC15"
+                                    />
+                                  </View>
+                                </View>
+                                <Text style={styles.reviewBody}>
+                                  {rev.comment}
+                                </Text>
+
+                                {rev.adminReply && (
+                                  <View style={styles.adminReplyBox}>
+                                    <View style={styles.adminReplyHeader}>
+                                      <View style={styles.adminReplyBadge}>
+                                        <Ionicons
+                                          name="shield-checkmark"
+                                          size={12}
+                                          color="#18181B"
+                                        />
+                                        <Text style={styles.adminReplyBadgeText}>
+                                          Balasan Admin
+                                        </Text>
+                                      </View>
+                                      {rev.adminReplyAt && (
+                                        <Text style={styles.adminReplyDate}>
+                                          {rev.adminReplyAt}
+                                        </Text>
+                                      )}
+                                    </View>
+                                    <Text style={styles.adminReplyText}>
+                                      {rev.adminReply}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                            ))}
+
+                            {selectedStarFilter === null &&
+                              filteredReviews.length > 3 && (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  onPress={() =>
+                                    setShowAllDetailReviews((prev) => !prev)
+                                  }
+                                  style={({ pressed }) => [
+                                    styles.toggleReviewsBtn,
+                                    pressed && styles.pressed,
+                                  ]}
+                                >
+                                  <Text style={styles.toggleReviewsBtnText}>
+                                    {showAllDetailReviews
+                                      ? "Tampilkan lebih sedikit"
+                                      : `Lihat semua ulasan (${filteredReviews.length})`}
+                                  </Text>
+                                </Pressable>
+                              )}
+                          </>
+                        )}
+                      </View>
+                    </>
                   )}
                 </View>
               </View>
             </>
           )}
 
-          {activeTab === "reviews" && (
+          {isAdmin && activeTab === "reviews" && (
             <View style={styles.detailCard}>
               <View style={styles.tabSectionHeader}>
                 <View>
@@ -1011,76 +1218,6 @@ export default function DetailScreen() {
                   </Text>
                 </View>
               </View>
-
-              {!isAdmin &&
-                (userHasReviewed ? (
-                  <View style={styles.adminInfoBanner}>
-                    <Ionicons
-                      name="checkmark-circle-outline"
-                      size={18}
-                      color="#15803D"
-                    />
-                    <Text style={styles.adminInfoBannerText}>
-                      Anda sudah memberikan ulasan untuk barang ini (maksimal 1
-                      ulasan per barang).
-                    </Text>
-                  </View>
-                ) : !userHasRented ? (
-                  <View style={styles.adminInfoBanner}>
-                    <Ionicons
-                      name="information-circle-outline"
-                      size={18}
-                      color="#52525B"
-                    />
-                    <Text style={styles.adminInfoBannerText}>
-                      Anda dapat memberikan 1 ulasan setelah pesanan sewa barang
-                      ini disetujui (status Disewa atau Selesai).
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={styles.composeCard}>
-                    <Text style={styles.composeTitle}>Tulis Ulasan Anda</Text>
-                    <View style={styles.starSelectRow}>
-                      {[1, 2, 3, 4, 5].map((star) => (
-                        <Pressable
-                          key={star}
-                          onPress={() => setNewReviewRating(star)}
-                          hitSlop={4}
-                        >
-                          <Ionicons
-                            name={
-                              star <= newReviewRating ? "star" : "star-outline"
-                            }
-                            size={22}
-                            color="#FACC15"
-                          />
-                        </Pressable>
-                      ))}
-                    </View>
-                    <TextInput
-                      value={newReviewText}
-                      onChangeText={setNewReviewText}
-                      placeholder="Bagikan pengalaman Anda menggunakan alat ini..."
-                      placeholderTextColor="#9CA3AF"
-                      multiline
-                      style={styles.composeInput}
-                    />
-                    <Pressable
-                      onPress={() => void handleAddReview()}
-                      style={({ pressed }) => [
-                        styles.composeBtn,
-                        (!newReviewText.trim() || isSavingReview) &&
-                        styles.buttonDisabled,
-                        pressed && styles.pressed,
-                      ]}
-                      disabled={!newReviewText.trim() || isSavingReview}
-                    >
-                      <Text style={styles.composeBtnText}>
-                        {isSavingReview ? "Mengirim..." : "Kirim Ulasan"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                ))}
 
               <ScrollView
                 horizontal
@@ -1388,23 +1525,29 @@ export default function DetailScreen() {
               ) : (
                 <View style={styles.waRoomCard}>
                   <View style={styles.waRoomHeader}>
-                    {isAdmin && (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Kembali ke daftar chat user"
-                        onPress={() => {
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        isAdmin
+                          ? "Kembali ke daftar chat user"
+                          : "Kembali ke detail barang"
+                      }
+                      onPress={() => {
+                        if (isAdmin) {
                           setSelectedThreadKey(null);
-                          setAttachMenuOpen(false);
-                        }}
-                        style={styles.waBackBtn}
-                      >
-                        <Ionicons
-                          name="arrow-back"
-                          size={20}
-                          color="#18181B"
-                        />
-                      </Pressable>
-                    )}
+                        } else {
+                          setActiveTab("detail");
+                        }
+                        setAttachMenuOpen(false);
+                      }}
+                      style={styles.waBackBtn}
+                    >
+                      <Ionicons
+                        name="arrow-back"
+                        size={20}
+                        color="#18181B"
+                      />
+                    </Pressable>
 
                     {(() => {
                       const roomAvatar = isAdmin
@@ -1856,25 +1999,53 @@ export default function DetailScreen() {
               { bottom: bottomBarOffset },
             ]}
           >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                alat.stok > 0
-                  ? `Sewa ${alat.nama}`
-                  : "Stok habis"
-              }
-              disabled={alat.stok <= 0}
-              onPress={openRentModal}
-              style={({ pressed }) => [
-                styles.floatingCtaButton,
-                alat.stok <= 0 && styles.floatingCtaDisabled,
-                pressed && alat.stok > 0 && styles.pressed,
-              ]}
-            >
-              <Text style={styles.floatingCtaText} numberOfLines={1}>
-                {alat.stok > 0 ? "Sewa" : "Stok Habis"}
-              </Text>
-            </Pressable>
+            {alat.stok > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Sewa ${alat.nama}`}
+                onPress={openRentModal}
+                style={({ pressed }) => [
+                  styles.floatingCtaButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.floatingCtaText} numberOfLines={1}>
+                  Sewa
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  stockWatched
+                    ? `Nonaktifkan pengingat stok ${alat.nama}`
+                    : `Aktifkan pengingat stok ${alat.nama}`
+                }
+                accessibilityState={{ selected: stockWatched }}
+                onPress={() => void handleToggleStockReminder()}
+                style={({ pressed }) => [
+                  styles.floatingCtaButton,
+                  styles.floatingReminderButton,
+                  stockWatched && styles.floatingReminderActiveButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons
+                  name={stockWatched ? "notifications" : "notifications-outline"}
+                  size={18}
+                  color={stockWatched ? "#15803D" : "#FFFFFF"}
+                />
+                <Text
+                  style={[
+                    styles.floatingCtaText,
+                    stockWatched && styles.floatingReminderActiveText,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {stockWatched ? "Pengingat Aktif" : "Aktifkan Pengingat"}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
 
@@ -2191,6 +2362,24 @@ const styles = StyleSheet.create({
     boxShadow: "0px 4px 12px rgba(24, 24, 27, 0.06)",
     elevation: 2,
   },
+  circleIconBtnActive: {
+    backgroundColor: "#18181B",
+  },
+  headerSide: {
+    width: 44,
+    alignItems: "flex-start",
+  },
+  headerSideWide: {
+    width: 96,
+    alignItems: "flex-start",
+  },
+  headerActionsRow: {
+    width: 96,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 8,
+  },
   headerTitle: {
     fontSize: 17,
     fontWeight: "700",
@@ -2415,6 +2604,21 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   seeAllText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  toggleReviewsBtn: {
+    alignSelf: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    borderWidth: 1,
+    borderColor: "rgba(24, 24, 27, 0.08)",
+    marginTop: 4,
+  },
+  toggleReviewsBtnText: {
     fontSize: 12.5,
     fontWeight: "700",
     color: "#18181B",
@@ -2762,10 +2966,23 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 32,
     paddingVertical: 14,
+    flexDirection: "row",
+    gap: 8,
     alignItems: "center",
     justifyContent: "center",
     boxShadow: "0px 10px 28px rgba(17, 24, 39, 0.22)",
     elevation: 8,
+  },
+  floatingReminderButton: {
+    paddingHorizontal: 24,
+  },
+  floatingReminderActiveButton: {
+    backgroundColor: "#ECFDF5",
+    borderWidth: 1.5,
+    borderColor: "#15803D",
+  },
+  floatingReminderActiveText: {
+    color: "#15803D",
   },
   floatingCtaDisabled: {
     backgroundColor: "#9CA3AF",

@@ -1,25 +1,33 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
+import { Image } from "expo-image";
+import { router, useFocusEffect } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAlat } from "@/contexts/AlatContext";
+import { useAuth } from "@/contexts/AuthContexts";
+import { useFavorites } from "@/contexts/FavoritesContext";
 import {
   useNotifications,
   type AppNotificationItem,
 } from "@/contexts/NotificationContext";
+import { useSewa } from "@/contexts/SewaContext";
 import {
+  computeOrderDueDateMs,
   DAILY_ID,
+  formatDueCountdownLabel,
   getScheduledNotificationsAsync,
   resolveNotificationRoute,
   scheduleLocalNotification,
@@ -59,9 +67,16 @@ async function saveDailyFlag(enabled: boolean): Promise<void> {
 
 export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
+  const { isAdmin, session } = useAuth();
+  const { alatList, refreshAlat } = useAlat();
+  const { isAlatLiked } = useFavorites();
+  const { pesananList, refreshSewa } = useSewa();
   const {
     inbox,
     unreadCount,
+    reminderPrefs,
+    isStockWatched,
+    updateReminderPref,
     expoPushToken,
     permissionStatus,
     isRegistering,
@@ -73,10 +88,53 @@ export default function NotificationsScreen() {
   } = useNotifications();
 
   const [activeTab, setActiveTab] = useState<"inbox" | "push">("inbox");
-  const [isDailyOn, setIsDailyOn] = useState(false);
+  const [isDailyOn, setIsDailyOn] = useState(reminderPrefs.dailyReminder);
   const [isSendingRemote, setIsSendingRemote] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAlat();
+      void refreshSewa();
+    }, [refreshAlat, refreshSewa]),
+  );
+
+  const userEmail = (session?.user.email ?? "-").trim().toLowerCase();
+  const userId = session?.user.id;
+
+  const myOrders = useMemo(
+    () =>
+      pesananList.filter(
+        (order) =>
+          (userId && order.userId === userId) ||
+          order.penyewaEmail.trim().toLowerCase() === userEmail,
+      ),
+    [pesananList, userEmail, userId],
+  );
+
+  const activeUserRentals = useMemo(
+    () => myOrders.filter((order) => order.status === "Disewa"),
+    [myOrders],
+  );
+
+  const pendingApprovalOrders = useMemo(
+    () =>
+      isAdmin
+        ? pesananList.filter((order) => order.status === "Menunggu Verifikasi")
+        : myOrders.filter((order) => order.status === "Menunggu Verifikasi"),
+    [isAdmin, myOrders, pesananList],
+  );
+
+  const outOfStockAlat = useMemo(
+    () => alatList.filter((item) => item.stok <= 0),
+    [alatList],
+  );
+
+  const newestAlatList = useMemo(
+    () => [...alatList].sort((a, b) => b.id - a.id).slice(0, 3),
+    [alatList],
+  );
 
   const refreshDailyStatus = useCallback(async () => {
     try {
@@ -101,14 +159,15 @@ export default function NotificationsScreen() {
     const nextState = !isDailyOn;
     try {
       if (!isWeb) {
-        await toggleDailyReminder(nextState);
+        await toggleDailyReminder(nextState, isAdmin);
       }
       await saveDailyFlag(nextState);
       setIsDailyOn(nextState);
+      updateReminderPref("dailyReminder", nextState);
       setFeedback(
         nextState
-          ? "Pengingat sewa harian pukul 09.00 diaktifkan."
-          : "Pengingat sewa harian dinonaktifkan.",
+          ? "Pengingat harian pukul 09.00 diaktifkan."
+          : "Pengingat harian pukul 09.00 dinonaktifkan.",
       );
     } catch (e: unknown) {
       setErrorMsg(
@@ -242,9 +301,415 @@ export default function NotificationsScreen() {
             contentContainerStyle={styles.scrollContent}
           >
             <View style={styles.listContent}>
+              {!isAdmin && (
+                <View style={styles.pushCard}>
+                  <View style={styles.featureHeaderRow}>
+                    <View style={styles.featureTitleGroup}>
+                      <View style={styles.featureIconCircle}>
+                        <Ionicons
+                          name="alarm-outline"
+                          size={18}
+                          color="#18181B"
+                        />
+                      </View>
+                      <View style={styles.featureTitleWrap}>
+                        <Text style={styles.pushTitle}>
+                          Jatuh Tempo & Pengembalian Alat
+                        </Text>
+                        <Text style={styles.pushSub}>
+                          Pengingat otomatis H-1 dan saat batas sewa berakhir.
+                        </Text>
+                      </View>
+                    </View>
+                    <Switch
+                      value={reminderPrefs.dueDateReminder}
+                      onValueChange={(val) => {
+                        updateReminderPref("dueDateReminder", val);
+                        setFeedback(
+                          val
+                            ? "Pengingat jatuh tempo & pengembalian alat diaktifkan."
+                            : "Pengingat jatuh tempo & pengembalian alat dimatikan.",
+                        );
+                      }}
+                      trackColor={{ false: "#D4D4D8", true: "#18181B" }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+
+                  {activeUserRentals.length === 0 ? (
+                    <Text style={styles.mutedInfoText}>
+                      Belum ada alat yang sedang aktif disewa saat ini.
+                    </Text>
+                  ) : (
+                    <View style={styles.featureList}>
+                      {activeUserRentals.map((order) => {
+                        const dueMs = computeOrderDueDateMs(order);
+                        const statusInfo = dueMs
+                          ? formatDueCountdownLabel(dueMs)
+                          : {
+                              label: `${order.hari} hari sewa`,
+                              isOverdue: false,
+                              isDueSoon: false,
+                            };
+                        const dueDateText = dueMs
+                          ? new Date(dueMs).toLocaleString("id-ID", {
+                              day: "2-digit",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : "-";
+                        return (
+                          <Pressable
+                            key={order.id}
+                            onPress={() => router.push("/pesanan")}
+                            style={({ pressed }) => [
+                              styles.miniOrderRow,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <View style={styles.miniOrderInfo}>
+                              <Text
+                                numberOfLines={1}
+                                style={styles.miniOrderTitle}
+                              >
+                                {order.alatNama} ({order.jumlah} unit)
+                              </Text>
+                              <Text style={styles.miniOrderSub}>
+                                Batas kembali: {dueDateText}
+                              </Text>
+                            </View>
+                            <View
+                              style={[
+                                styles.miniBadge,
+                                statusInfo.isOverdue
+                                  ? styles.miniBadgeDanger
+                                  : statusInfo.isDueSoon
+                                    ? styles.miniBadgeWarn
+                                    : styles.miniBadgeOk,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.miniBadgeText,
+                                  statusInfo.isOverdue
+                                    ? styles.miniBadgeTextDanger
+                                    : statusInfo.isDueSoon
+                                      ? styles.miniBadgeTextWarn
+                                      : styles.miniBadgeTextOk,
+                                ]}
+                              >
+                                {statusInfo.label}
+                              </Text>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {!isAdmin && (
+                <View style={styles.pushCard}>
+                  <View style={styles.featureHeaderRow}>
+                    <View style={styles.featureTitleGroup}>
+                      <View style={styles.featureIconCircle}>
+                        <Ionicons
+                          name="cube-outline"
+                          size={18}
+                          color="#18181B"
+                        />
+                      </View>
+                      <View style={styles.featureTitleWrap}>
+                        <Text style={styles.pushTitle}>
+                          Pengingat Stok Telah Ready
+                        </Text>
+                        <Text style={styles.pushSub}>
+                          Notifikasi saat alat yang habis stok tersedia kembali.
+                        </Text>
+                      </View>
+                    </View>
+                    <Switch
+                      value={reminderPrefs.stockReadyReminder}
+                      onValueChange={(val) => {
+                        updateReminderPref("stockReadyReminder", val);
+                        setFeedback(
+                          val
+                            ? "Pengingat stok telah ready diaktifkan."
+                            : "Pengingat stok telah ready dimatikan.",
+                        );
+                      }}
+                      trackColor={{ false: "#D4D4D8", true: "#18181B" }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+
+                  {outOfStockAlat.length === 0 ? (
+                    <Text style={styles.mutedInfoText}>
+                      Semua alat di katalog saat ini tersedia (stok siap sewa).
+                    </Text>
+                  ) : (
+                    <View style={styles.featureList}>
+                      <Text style={styles.sectionSubLabel}>
+                        Memantau {outOfStockAlat.length} alat yang sedang habis:
+                      </Text>
+                      {outOfStockAlat.slice(0, 3).map((item) => (
+                        <Pressable
+                          key={item.id}
+                          onPress={() =>
+                            router.push({
+                              pathname: "/detail",
+                              params: { id: String(item.id) },
+                            })
+                          }
+                          style={({ pressed }) => [
+                            styles.miniOrderRow,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <View style={styles.miniOrderInfo}>
+                            <Text
+                              numberOfLines={1}
+                              style={styles.miniOrderTitle}
+                            >
+                              {item.nama}
+                            </Text>
+                            <Text style={styles.miniOrderSub}>
+                              {item.kategori}
+                              {isAlatLiked(item.id) ? " • Disukai" : ""}
+                            </Text>
+                          </View>
+                          <View
+                            style={[
+                              styles.miniBadge,
+                              isStockWatched(item.id)
+                                ? styles.miniBadgeOk
+                                : styles.miniBadgeDanger,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.miniBadgeText,
+                                isStockWatched(item.id)
+                                  ? styles.miniBadgeTextOk
+                                  : styles.miniBadgeTextDanger,
+                              ]}
+                            >
+                              {isStockWatched(item.id)
+                                ? "Pengingat Aktif"
+                                : "Stok Habis"}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              <View style={styles.pushCard}>
+                <View style={styles.featureHeaderRow}>
+                  <View style={styles.featureTitleGroup}>
+                    <View style={styles.featureIconCircle}>
+                      <Ionicons
+                        name="hourglass-outline"
+                        size={18}
+                        color="#18181B"
+                      />
+                    </View>
+                    <View style={styles.featureTitleWrap}>
+                      <Text style={styles.pushTitle}>
+                        {isAdmin
+                          ? "Pengingat Produk Belum Disetujui"
+                          : "Pengingat Persetujuan Admin"}
+                      </Text>
+                      <Text style={styles.pushSub}>
+                        {isAdmin
+                          ? "Ingatkan Admin bila ada sewa barang yang belum disetujui."
+                          : "Pantau pengajuan sewa yang masih menunggu persetujuan Admin."}
+                      </Text>
+                    </View>
+                  </View>
+                  <Switch
+                    value={reminderPrefs.pendingApprovalReminder}
+                    onValueChange={(val) => {
+                      updateReminderPref("pendingApprovalReminder", val);
+                      setFeedback(
+                        val
+                          ? "Pengingat persetujuan pesanan diaktifkan."
+                          : "Pengingat persetujuan pesanan dimatikan.",
+                      );
+                    }}
+                    trackColor={{ false: "#D4D4D8", true: "#18181B" }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+
+                {pendingApprovalOrders.length === 0 ? (
+                  <Text style={styles.mutedInfoText}>
+                    {isAdmin
+                      ? "Semua pengajuan sewa barang sudah diproses."
+                      : "Tidak ada pengajuan sewa yang menunggu persetujuan Admin."}
+                  </Text>
+                ) : (
+                  <View style={styles.featureList}>
+                    {pendingApprovalOrders.slice(0, 3).map((order) => (
+                      <View key={order.id} style={styles.miniOrderRow}>
+                        <View style={styles.miniOrderInfo}>
+                          <Text numberOfLines={1} style={styles.miniOrderTitle}>
+                            {order.alatNama} ({order.jumlah} unit)
+                          </Text>
+                          <Text style={styles.miniOrderSub}>
+                            {isAdmin
+                              ? `Penyewa: ${order.penyewaNama}`
+                              : `Diajukan: ${order.createdAt}`}
+                          </Text>
+                        </View>
+                        <View style={[styles.miniBadge, styles.miniBadgeWarn]}>
+                          <Text
+                            style={[
+                              styles.miniBadgeText,
+                              styles.miniBadgeTextWarn,
+                            ]}
+                          >
+                            Belum Disetujui
+                          </Text>
+                        </View>
+                      </View>
+                    ))}
+
+                    <Pressable
+                      onPress={() =>
+                        router.push(
+                          isAdmin ? "/admin?tab=pesanan" : "/pesanan",
+                        )
+                      }
+                      style={({ pressed }) => [
+                        styles.outlineBtn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name="arrow-forward-circle-outline"
+                        size={18}
+                        color="#18181B"
+                      />
+                      <Text style={styles.outlineBtnText}>
+                        {isAdmin
+                          ? `Kelola ${pendingApprovalOrders.length} Pesanan Belum Disetujui`
+                          : "Cek Status Pengajuan"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.pushCard}>
+                <View style={styles.featureHeaderRow}>
+                  <View style={styles.featureTitleGroup}>
+                    <View style={styles.featureIconCircle}>
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={18}
+                        color="#18181B"
+                      />
+                    </View>
+                    <View style={styles.featureTitleWrap}>
+                      <Text style={styles.pushTitle}>
+                        Pengingat Barang Terbaru
+                      </Text>
+                      <Text style={styles.pushSub}>
+                        {isAdmin
+                          ? "Daftar barang terbaru yang tampil di katalog user."
+                          : "Beri tahu saat Admin menambahkan barang baru ke katalog."}
+                      </Text>
+                    </View>
+                  </View>
+                  {!isAdmin && (
+                    <Switch
+                      value={reminderPrefs.newProductReminder}
+                      onValueChange={(val) => {
+                        updateReminderPref("newProductReminder", val);
+                        setFeedback(
+                          val
+                            ? "Pengingat barang terbaru diaktifkan."
+                            : "Pengingat barang terbaru dimatikan.",
+                        );
+                      }}
+                      trackColor={{ false: "#D4D4D8", true: "#18181B" }}
+                      thumbColor="#FFFFFF"
+                    />
+                  )}
+                </View>
+
+                {newestAlatList.length === 0 ? (
+                  <Text style={styles.mutedInfoText}>
+                    Belum ada barang di katalog.
+                  </Text>
+                ) : (
+                  <View style={styles.featureList}>
+                    {newestAlatList.map((item) => (
+                      <Pressable
+                        key={item.id}
+                        onPress={() =>
+                          router.push({
+                            pathname: "/detail",
+                            params: { id: String(item.id) },
+                          })
+                        }
+                        style={({ pressed }) => [
+                          styles.newItemRow,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Image
+                          source={{ uri: item.gambar }}
+                          style={styles.newItemThumb}
+                          contentFit="cover"
+                        />
+                        <View style={styles.miniOrderInfo}>
+                          <Text
+                            numberOfLines={1}
+                            style={styles.miniOrderTitle}
+                          >
+                            {item.nama}
+                          </Text>
+                          <Text style={styles.miniOrderSub}>
+                            {item.kategori} • Rp{" "}
+                            {item.hargaSewa.toLocaleString("id-ID")}/hari
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.miniBadge,
+                            item.stok > 0
+                              ? styles.miniBadgeOk
+                              : styles.miniBadgeDanger,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.miniBadgeText,
+                              item.stok > 0
+                                ? styles.miniBadgeTextOk
+                                : styles.miniBadgeTextDanger,
+                            ]}
+                          >
+                            {item.stok > 0
+                              ? `Stok ${item.stok}`
+                              : "Stok Habis"}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
+
               <View style={styles.pushCard}>
                 <Text style={styles.pushTitle}>
-                  Pengingat Sewa (Notifikasi Luar)
+                  Pengingat Harian & Uji Notifikasi
                 </Text>
                 <Text style={styles.pushSub}>
                   Menampilkan notifikasi di status bar HP.
@@ -715,6 +1180,117 @@ const styles = StyleSheet.create({
     borderColor: "rgba(24, 24, 27, 0.08)",
     gap: 10,
     marginBottom: 14,
+  },
+  featureHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  featureTitleGroup: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0,
+  },
+  featureIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    backgroundColor: "#F4F4F5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  featureTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  mutedInfoText: {
+    fontSize: 12.5,
+    color: "#71717A",
+    backgroundColor: "#F9FAFB",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  sectionSubLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#52525B",
+  },
+  featureList: {
+    gap: 8,
+  },
+  miniOrderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: "#F9FAFB",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: "#F1F5F9",
+  },
+  newItemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#F9FAFB",
+    borderRadius: 12,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: "#F1F5F9",
+  },
+  newItemThumb: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#E4E4E7",
+  },
+  miniOrderInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  miniOrderTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#18181B",
+  },
+  miniOrderSub: {
+    fontSize: 11.5,
+    color: "#71717A",
+    marginTop: 2,
+  },
+  miniBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  miniBadgeOk: {
+    backgroundColor: "#ECFDF5",
+  },
+  miniBadgeWarn: {
+    backgroundColor: "#FEF3C7",
+  },
+  miniBadgeDanger: {
+    backgroundColor: "#FEE2E2",
+  },
+  miniBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  miniBadgeTextOk: {
+    color: "#15803D",
+  },
+  miniBadgeTextWarn: {
+    color: "#B45309",
+  },
+  miniBadgeTextDanger: {
+    color: "#B91C1C",
   },
   pushTitle: {
     fontSize: 15,

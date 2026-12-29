@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/contexts/AuthContexts";
 import { readFastCache, writeFastCache } from "@/lib/fastCache";
 import {
+  ensureNotificationPermission,
   registerForPushNotificationsAsync,
   resolveNotificationRoute,
   sendImmediateLocalNotification,
@@ -24,7 +25,25 @@ import {
 import { supabase } from "@/lib/supabase";
 
 const INBOX_STORAGE_PREFIX = "app_notifications_v1_";
+const REMINDER_PREFS_PREFIX = "reminder_prefs_v1_";
+const WATCHED_STOCK_PREFIX = "watched_stock_v1_";
 const MAX_INBOX_ITEMS = 40;
+
+export type ReminderPreferences = {
+  dueDateReminder: boolean;
+  stockReadyReminder: boolean;
+  pendingApprovalReminder: boolean;
+  newProductReminder: boolean;
+  dailyReminder: boolean;
+};
+
+const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
+  dueDateReminder: true,
+  stockReadyReminder: true,
+  pendingApprovalReminder: true,
+  newProductReminder: true,
+  dailyReminder: false,
+};
 
 export type AppNotificationType = "like" | "rent" | "system";
 
@@ -80,6 +99,15 @@ type NotificationContextValue = {
   lastResponseData: Record<string, unknown> | null;
   inbox: AppNotificationItem[];
   unreadCount: number;
+  reminderPrefs: ReminderPreferences;
+  watchedStockIds: number[];
+  isStockWatched: (alatId: number) => boolean;
+  toggleWatchStock: (alatId: number, alatNama?: string) => Promise<boolean>;
+  removeWatchedStock: (alatId: number) => void;
+  updateReminderPref: <K extends keyof ReminderPreferences>(
+    key: K,
+    value: ReminderPreferences[K],
+  ) => void;
   registerPushToken: () => Promise<void>;
   pushInAppNotification: (input: PushInAppNotificationInput) => Promise<void>;
   sendRemoteNotificationToTarget: (
@@ -141,6 +169,58 @@ async function readStoredInbox(
         typeof (item as AppNotificationItem).id === "string" &&
         typeof (item as AppNotificationItem).title === "string",
     );
+  } catch {
+    return [];
+  }
+}
+
+async function readStoredReminderPrefs(
+  storageKey: string,
+): Promise<ReminderPreferences> {
+  try {
+    const raw = await readFastCache(storageKey);
+    if (!raw) return DEFAULT_REMINDER_PREFERENCES;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      return DEFAULT_REMINDER_PREFERENCES;
+    }
+    const obj = parsed as Partial<ReminderPreferences>;
+    return {
+      dueDateReminder:
+        typeof obj.dueDateReminder === "boolean"
+          ? obj.dueDateReminder
+          : DEFAULT_REMINDER_PREFERENCES.dueDateReminder,
+      stockReadyReminder:
+        typeof obj.stockReadyReminder === "boolean"
+          ? obj.stockReadyReminder
+          : DEFAULT_REMINDER_PREFERENCES.stockReadyReminder,
+      pendingApprovalReminder:
+        typeof obj.pendingApprovalReminder === "boolean"
+          ? obj.pendingApprovalReminder
+          : DEFAULT_REMINDER_PREFERENCES.pendingApprovalReminder,
+      newProductReminder:
+        typeof obj.newProductReminder === "boolean"
+          ? obj.newProductReminder
+          : DEFAULT_REMINDER_PREFERENCES.newProductReminder,
+      dailyReminder:
+        typeof obj.dailyReminder === "boolean"
+          ? obj.dailyReminder
+          : DEFAULT_REMINDER_PREFERENCES.dailyReminder,
+    };
+  } catch {
+    return DEFAULT_REMINDER_PREFERENCES;
+  }
+}
+
+async function readStoredWatchedStockIds(
+  storageKey: string,
+): Promise<number[]> {
+  try {
+    const raw = await readFastCache(storageKey);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is number => typeof id === "number");
   } catch {
     return [];
   }
@@ -335,6 +415,8 @@ export function NotificationProvider({ children }: PropsWithChildren) {
   const isAuthenticated = session !== null;
   const userKey = session?.user.id || session?.user.email || "guest";
   const storageKey = `${INBOX_STORAGE_PREFIX}${sanitizeStorageKey(userKey)}`;
+  const prefsStorageKey = `${REMINDER_PREFS_PREFIX}${sanitizeStorageKey(userKey)}`;
+  const watchedStorageKey = `${WATCHED_STOCK_PREFIX}${sanitizeStorageKey(userKey)}`;
 
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
   const [permissionStatus, setPermissionStatus] = useState<string | null>(null);
@@ -347,7 +429,15 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     unknown
   > | null>(null);
   const [inbox, setInbox] = useState<AppNotificationItem[]>([]);
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderPreferences>(
+    DEFAULT_REMINDER_PREFERENCES,
+  );
+  const [watchedStockIds, setWatchedStockIds] = useState<number[]>([]);
   const inboxRef = useRef<AppNotificationItem[]>([]);
+  const reminderPrefsRef = useRef<ReminderPreferences>(
+    DEFAULT_REMINDER_PREFERENCES,
+  );
+  const watchedStockIdsRef = useRef<number[]>([]);
   const seenRemoteIdsRef = useRef<Set<string>>(new Set());
   const hasLoadedRemoteInboxRef = useRef(false);
   const recentNotificationKeysRef = useRef<Map<string, number>>(new Map());
@@ -358,16 +448,89 @@ export function NotificationProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let isMounted = true;
-    void readStoredInbox(storageKey).then((stored) => {
+    void Promise.all([
+      readStoredInbox(storageKey),
+      readStoredReminderPrefs(prefsStorageKey),
+      readStoredWatchedStockIds(watchedStorageKey),
+    ]).then(([storedInbox, storedPrefs, storedWatched]) => {
       if (isMounted) {
-        inboxRef.current = stored;
-        setInbox(stored);
+        inboxRef.current = storedInbox;
+        setInbox(storedInbox);
+        reminderPrefsRef.current = storedPrefs;
+        setReminderPrefs(storedPrefs);
+        watchedStockIdsRef.current = storedWatched;
+        setWatchedStockIds(storedWatched);
       }
     });
     return () => {
       isMounted = false;
     };
-  }, [storageKey]);
+  }, [prefsStorageKey, storageKey, watchedStorageKey]);
+
+  const updateReminderPref = useCallback(
+    <K extends keyof ReminderPreferences>(
+      key: K,
+      value: ReminderPreferences[K],
+    ) => {
+      const next = {
+        ...reminderPrefsRef.current,
+        [key]: value,
+      };
+      reminderPrefsRef.current = next;
+      setReminderPrefs(next);
+      writeFastCache(prefsStorageKey, JSON.stringify(next));
+    },
+    [prefsStorageKey],
+  );
+
+  const persistWatchedStockIds = useCallback(
+    (next: number[]) => {
+      watchedStockIdsRef.current = next;
+      setWatchedStockIds(next);
+      writeFastCache(watchedStorageKey, JSON.stringify(next));
+    },
+    [watchedStorageKey],
+  );
+
+  const isStockWatched = useCallback(
+    (alatId: number) => watchedStockIds.includes(alatId),
+    [watchedStockIds],
+  );
+
+  const removeWatchedStock = useCallback(
+    (alatId: number) => {
+      if (!watchedStockIdsRef.current.includes(alatId)) return;
+      persistWatchedStockIds(
+        watchedStockIdsRef.current.filter((id) => id !== alatId),
+      );
+    },
+    [persistWatchedStockIds],
+  );
+
+  const toggleWatchStock = useCallback(
+    async (alatId: number, _alatNama?: string): Promise<boolean> => {
+      const currentlyWatched = watchedStockIdsRef.current.includes(alatId);
+      if (currentlyWatched) {
+        persistWatchedStockIds(
+          watchedStockIdsRef.current.filter((id) => id !== alatId),
+        );
+        return false;
+      }
+
+      if (Platform.OS !== "web") {
+        void ensureNotificationPermission().catch(() => undefined);
+      }
+      if (!reminderPrefsRef.current.stockReadyReminder) {
+        updateReminderPref("stockReadyReminder", true);
+      }
+      persistWatchedStockIds([
+        alatId,
+        ...watchedStockIdsRef.current.filter((id) => id !== alatId),
+      ]);
+      return true;
+    },
+    [persistWatchedStockIds, updateReminderPref],
+  );
 
   useEffect(() => {
     return () => {
@@ -761,6 +924,12 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         lastResponseData,
         inbox,
         unreadCount,
+        reminderPrefs,
+        watchedStockIds,
+        isStockWatched,
+        toggleWatchStock,
+        removeWatchedStock,
+        updateReminderPref,
         registerPushToken,
         pushInAppNotification,
         sendRemoteNotificationToTarget,

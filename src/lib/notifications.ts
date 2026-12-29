@@ -220,28 +220,233 @@ export async function cancelAllScheduledNotifications(): Promise<void> {
 }
 
 export const DAILY_ID = "daily-reminder";
+export const RENT_H1_PREFIX = "rent-h1-";
+export const RENT_DUE_PREFIX = "rent-due-";
+export const PENDING_APPROVAL_REMINDER_ID = "pending-approval-reminder";
 
-export async function toggleDailyReminder(enable: boolean) {
+export type ActiveRentalReminderTarget = {
+  id: number;
+  alatNama: string;
+  jumlah: number;
+  hari: number;
+  createdAt: string;
+  createdAtIso?: string;
+};
+
+export function computeOrderDueDateMs(order: {
+  createdAtIso?: string;
+  hari: number;
+}): number | null {
+  if (!order.createdAtIso) return null;
+  const startMs = Date.parse(order.createdAtIso);
+  if (!Number.isFinite(startMs)) return null;
+  const days = Math.max(1, Number(order.hari) || 1);
+  return startMs + days * 24 * 60 * 60 * 1000;
+}
+
+export function formatDueCountdownLabel(
+  dueMs: number,
+  nowMs = Date.now(),
+): { label: string; isOverdue: boolean; isDueSoon: boolean } {
+  const diffMs = dueMs - nowMs;
+  if (diffMs <= 0) {
+    const overdueHours = Math.max(1, Math.floor(Math.abs(diffMs) / 3600000));
+    if (overdueHours >= 24) {
+      return {
+        label: `Terlambat ${Math.floor(overdueHours / 24)} hari`,
+        isOverdue: true,
+        isDueSoon: true,
+      };
+    }
+    return {
+      label: `Terlambat ${overdueHours} jam`,
+      isOverdue: true,
+      isDueSoon: true,
+    };
+  }
+
+  const totalHours = Math.ceil(diffMs / 3600000);
+  if (totalHours <= 24) {
+    return {
+      label:
+        totalHours <= 1
+          ? "Jatuh tempo < 1 jam lagi"
+          : `Jatuh tempo ${totalHours} jam lagi`,
+      isOverdue: false,
+      isDueSoon: true,
+    };
+  }
+
+  const daysLeft = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+  return {
+    label: `Jatuh tempo ${daysLeft} hari lagi`,
+    isOverdue: false,
+    isDueSoon: false,
+  };
+}
+
+export async function cancelScheduledNotificationsByPrefix(
+  prefix: string,
+): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    await Promise.all(
+      scheduled
+        .filter((item) => item.identifier.startsWith(prefix))
+        .map((item) =>
+          Notifications.cancelScheduledNotificationAsync(item.identifier),
+        ),
+    );
+  } catch {
+    // Abaikan jika gagal membaca/membatalkan jadwal
+  }
+}
+
+export async function toggleDailyReminder(
+  enable: boolean,
+  isAdmin = false,
+): Promise<void> {
+  if (Platform.OS === "web") return;
   await Notifications.cancelScheduledNotificationAsync(DAILY_ID);
   if (!enable) return;
-  await ensureNotificationPermission();
+  const status = await ensureNotificationPermission();
+  if (status !== "granted") {
+    throw new Error("Izin notifikasi belum diberikan.");
+  }
 
   await Notifications.scheduleNotificationAsync({
     identifier: DAILY_ID,
     content: {
-      title: "Pengingat Sewa Alat",
-      body: "Cek Sewa Alat Hari ini.",
-      data: { route: "/" },
+      title: isAdmin
+        ? "Pengingat Harian Admin"
+        : "Pengingat Sewa Alat Harian",
+      body: isAdmin
+        ? "Cek pesanan sewa yang menunggu persetujuan dan pesan user hari ini."
+        : "Cek status sewa dan jadwal pengembalian alat Anda hari ini.",
+      data: { route: isAdmin ? "/admin?tab=pesanan" : "/pesanan" },
+      sound: true,
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DAILY,
+      hour: 9,
+      minute: 0,
+      ...(Platform.OS === "android" ? { channelId: DEFAULT_CHANNEL_ID } : {}),
+    },
+  });
+}
+
+export async function syncRentalDueReminders(
+  enabled: boolean,
+  activeOrders: ActiveRentalReminderTarget[],
+): Promise<void> {
+  if (Platform.OS === "web") return;
+  await Promise.all([
+    cancelScheduledNotificationsByPrefix(RENT_H1_PREFIX),
+    cancelScheduledNotificationsByPrefix(RENT_DUE_PREFIX),
+  ]);
+  if (!enabled || activeOrders.length === 0) return;
+
+  const status = await ensureNotificationPermission();
+  if (status !== "granted") return;
+
+  const now = Date.now();
+  const channelExtra =
+    Platform.OS === "android" ? { channelId: DEFAULT_CHANNEL_ID } : {};
+
+  for (const order of activeOrders.slice(0, 15)) {
+    const dueMs = computeOrderDueDateMs(order);
+    if (!dueMs) continue;
+
+    const leadMs =
+      order.hari <= 1 ? 3 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+    const preDueMs = dueMs - leadMs;
+    const dueDateText = new Date(dueMs).toLocaleString("id-ID", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    if (preDueMs > now + 5000) {
+      await Notifications.scheduleNotificationAsync({
+        identifier: `${RENT_H1_PREFIX}${order.id}`,
+        content: {
+          title: "Pengingat Jatuh Tempo Sewa",
+          body: `Masa sewa ${order.alatNama} (${order.jumlah} unit) berakhir pada ${dueDateText}. Siapkan pengembalian alat.`,
+          data: { route: "/pesanan" },
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: new Date(preDueMs),
+          ...channelExtra,
+        },
+      });
+    }
+
+    if (dueMs > now + 5000) {
+      await Notifications.scheduleNotificationAsync({
+        identifier: `${RENT_DUE_PREFIX}${order.id}`,
+        content: {
+          title: "Waktunya Pengembalian Alat",
+          body: `Masa sewa ${order.alatNama} (${order.jumlah} unit) telah jatuh tempo. Segera kembalikan alat.`,
+          data: { route: "/pesanan" },
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: new Date(dueMs),
+          ...channelExtra,
+        },
+      });
+    }
+  }
+}
+
+export async function syncPendingApprovalReminder(params: {
+  enabled: boolean;
+  isAdmin: boolean;
+  pendingCount: number;
+  firstToolName?: string;
+}): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    await Notifications.cancelScheduledNotificationAsync(
+      PENDING_APPROVAL_REMINDER_ID,
+    );
+  } catch {
+    // Abaikan jika belum ada jadwal sebelumnya
+  }
+
+  if (!params.enabled || params.pendingCount <= 0) return;
+
+  const status = await ensureNotificationPermission();
+  if (status !== "granted") return;
+
+  const title = params.isAdmin
+    ? "Pengingat Persetujuan Pesanan"
+    : "Pesanan Menunggu Persetujuan Admin";
+  const body = params.isAdmin
+    ? `Ada ${params.pendingCount} pengajuan sewa${params.firstToolName ? ` (${params.firstToolName})` : ""} yang belum disetujui.`
+    : `Pengajuan sewa${params.firstToolName ? ` ${params.firstToolName}` : ""} masih menunggu verifikasi Admin.`;
+
+  await Notifications.scheduleNotificationAsync({
+    identifier: PENDING_APPROVAL_REMINDER_ID,
+    content: {
+      title,
+      body,
+      data: { route: params.isAdmin ? "/admin?tab=pesanan" : "/pesanan" },
       sound: true,
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-      seconds: 5,
+      seconds: 1800,
       repeats: false,
       ...(Platform.OS === "android" ? { channelId: DEFAULT_CHANNEL_ID } : {}),
     },
   });
-}// TOLU
+}
 
 export async function sendRemotePushTestNotification(params: {
   expoPushToken: string;

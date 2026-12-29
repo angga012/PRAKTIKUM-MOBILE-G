@@ -548,7 +548,7 @@ export default function AdminScreen() {
                 <TextInput
                   value={postNama}
                   onChangeText={setPostNama}
-                  placeholder="Contoh: Mesin Bor Bosch GSB 550"
+                  placeholder="Nama Barang "
                   placeholderTextColor="#9CA3AF"
                   style={styles.input}
                 />
